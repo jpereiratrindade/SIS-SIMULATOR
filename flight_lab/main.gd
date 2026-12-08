@@ -1,13 +1,17 @@
 extends Node3D
 const RC = preload("res://rc_input.gd")
+const VisualWorld = preload("res://visual_world.gd")
+const ProHUD = preload("res://pro_hud.gd")
 const MAX_ALT := 120.0
 const DEAD := 0.07
 var rc = RC.new()
 var drone := Node3D.new()
 var body := Node3D.new()
 var camera := Camera3D.new()
-var hud := Label.new()
-var status := Label.new()
+var hud := ProHUD.new()
+var visuals := VisualWorld.new()
+var last_view := -1
+var orbit_angle := 0.0
 var ground: MeshInstance3D
 var source := "RC2"
 var armed := false
@@ -47,23 +51,9 @@ func _ready() -> void:
 		_box(self, Vector3(0.4, 1.5, 0.4), Vector3(-12, 0.75, -i * 10), Color("d8c496"))
 	add_child(drone)
 	drone.add_child(body)
-	_box(body, Vector3(0.25, 0.12, 0.36), Vector3.ZERO, Color("d6dbe0"))
-	_box(body, Vector3(0.10, 0.08, 0.08), Vector3(0, -0.04, -0.20), Color("263540"))
-	for x in [-1, 1]:
-		for z in [-1, 1]:
-			var arm := _box(body, Vector3(0.32, 0.045, 0.055), Vector3(x * 0.12, 0, z * 0.12), Color("abb3bc"))
-			arm.rotation.y = -x * z * PI / 4.0
-			var rotor := MeshInstance3D.new()
-			var disc := CylinderMesh.new()
-			disc.top_radius = 0.115
-			disc.bottom_radius = 0.115
-			disc.height = 0.012
-			rotor.mesh = disc
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Color("39434c")
-			rotor.material_override = mat
-			body.add_child(rotor)
-			rotor.position = Vector3(x * 0.24, 0.045, z * 0.24)
+	add_child(visuals)
+	visuals.build_environment(e, sun, ground, pad)
+	visuals.build_drone(body)
 	add_child(camera)
 	camera.current = true
 	camera.far = 1200
@@ -74,8 +64,21 @@ func _ready() -> void:
 	drone.position = spawn
 	_build_hud()
 	if "--smoke-test" in OS.get_cmdline_user_args():
-		print("FLIGHT_SMOKE_READY scene=", scene_name)
-		get_tree().quit(0)
+		call_deferred("_smoke_test")
+
+func _smoke_test() -> void:
+	if visuals.rotors.size() != 4 or not is_instance_valid(hud):
+		push_error("FLIGHT_EXP00_B_SMOKE_FAILED")
+		get_tree().quit(3)
+		return
+	for i in range(4):
+		view = i
+		await get_tree().physics_frame
+		await get_tree().process_frame
+	view = 0
+	print("FLIGHT_SMOKE_READY scene=", scene_name)
+	print("FLIGHT_EXP00_B_READY cameras=4 rotors=", visuals.rotors.size())
+	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
@@ -104,9 +107,10 @@ func _load_args() -> bool:
 				return false
 			add_child(imported)
 			ground.hide()
+			visuals.hide()
 			get_node("HomePad").hide()
 			for child in get_children():
-				if child is MeshInstance3D:
+				if child is MeshInstance3D and child != imported:
 					child.hide()
 			scene_name = path.get_file() + " (visual; sem colisão)"
 
@@ -115,29 +119,7 @@ func _load_args() -> bool:
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var panel := ColorRect.new()
-	panel.color = Color(0.03, 0.07, 0.10, 0.84)
-	panel.position = Vector2(12, 12)
-	panel.size = Vector2(680, 150)
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(panel)
-	panel.add_child(hud)
-	hud.position = Vector2(12, 8)
-	hud.add_theme_font_size_override("font_size", 19)
-	layer.add_child(status)
-	status.position = Vector2(24, 170)
-	status.add_theme_color_override("font_color", Color("ffdd89"))
-	status.add_theme_color_override("font_shadow_color", Color.BLACK)
-	status.add_theme_constant_override("shadow_offset_x", 2)
-	status.add_theme_constant_override("shadow_offset_y", 2)
-	var help := Label.new()
-	help.text = "1 RC2 | 2 Teclado | Espaço armar/desarmar | C câmera | M modo | R reset | Esc sair\nTeclado: WASD deslocar | ↑↓ subir/descer | Q/E girar (somente fonte teclado)"
-	help.add_theme_color_override("font_shadow_color", Color.BLACK)
-	help.add_theme_constant_override("shadow_offset_x", 2)
-	help.add_theme_constant_override("shadow_offset_y", 2)
-	layer.add_child(help)
-	help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	help.position = Vector2(15, 658)
+	layer.add_child(hud)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
@@ -152,7 +134,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				armed = false
 			elif (source == "TECLADO" or rc.fresh()) and _input_axes().length() < 0.12:
 				armed = true
-		KEY_C: view = (view + 1) % 3
+		KEY_C: view = (view + 1) % 4
+		KEY_F1: hud.details = not hud.details
 		KEY_M: mode = (mode + 1) % 3
 		KEY_R:
 			armed = false
@@ -160,6 +143,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			velocity = Vector3.ZERO
 			drone.position = spawn
 			heading = 0.0
+			last_view = -1
 		KEY_ESCAPE: get_tree().quit()
 
 func _input_axes() -> Vector4:
@@ -195,22 +179,41 @@ func _physics_process(dt: float) -> void:
 		velocity.y = 0
 	body.rotation.z = lerpf(body.rotation.z, -a.x * 0.22, minf(dt * 5, 1))
 	body.rotation.x = lerpf(body.rotation.x, -a.y * 0.22, minf(dt * 5, 1))
-	_update_camera()
-	var views := ["EXTERNA", "FPV", "VLOS"]
-	hud.text = "SIS-SIMULATOR | FLIGHT-EXP00-A | %s\n%s | %s | %s\nAlt. local %.1f m | Vel. %.1f m/s | Dist. %.1f m\nRoll %.2f  Pitch %.2f  Vertical %.2f  Yaw %.2f" % [scene_name, source, mode_names[mode], views[view], drone.position.y - floor_y, velocity.length(), Vector2(drone.position.x, drone.position.z).length(), a.x, a.y, a.z, a.w]
-	status.text = "ARMADO" if armed else ("HOLD — rearmar com sticks neutros" if airborne else "DESARMADO — Espaço para armar")
-	if source == "RC2" and not rc.fresh():
-		status.text += " | RC2 sem amostra válida (modo full necessário)"
+	visuals.animate_rotors(dt, armed or airborne)
+	_update_camera(dt)
+	var views := ["EXTERNA", "FPV", "VLOS", "ORBITAL"]
+	var age := "—" if rc.last_fresh < 0 else "%d ms" % (Time.get_ticks_msec() - rc.last_fresh)
+	hud.update_display({
+		"scene": scene_name, "source": source, "mode": mode_names[mode], "camera": views[view],
+		"armed": armed, "airborne": airborne, "fresh": rc.fresh(), "valid": rc.valid,
+		"packet": rc.last_packet, "age": age, "raw_axes": rc.axes, "fps": Engine.get_frames_per_second(),
+		"alt": drone.position.y - floor_y, "speed": velocity.length(),
+		"distance": Vector2(drone.position.x - spawn.x, drone.position.z - spawn.z).length(),
+		"heading": fposmod(rad_to_deg(-heading), 360.0),
+	})
 
-func _update_camera() -> void:
+func _update_camera(dt: float) -> void:
 	body.visible = view != 1
+	var snap := last_view != view
+	last_view = view
+	var weight := 1.0 if snap else 1.0 - exp(-8.0 * dt)
 	if view == 0:
-		camera.position = drone.position + Vector3(0, 2.2, 5.0).rotated(Vector3.UP, heading)
-		camera.look_at(drone.position + Vector3(0, 0, -1).rotated(Vector3.UP, heading))
+		camera.fov = 72
+		var target := drone.position + Vector3(0, 1.65, 3.8).rotated(Vector3.UP, heading)
+		camera.position = camera.position.lerp(target, weight)
+		camera.look_at(drone.position + Vector3(0, 0, -0.8).rotated(Vector3.UP, heading))
 	elif view == 1:
+		camera.fov = 80
 		camera.position = drone.position + Vector3(0, 0, -0.21).rotated(Vector3.UP, heading)
 		camera.rotation = Vector3(-0.12, heading, 0)
-	else:
+	elif view == 2:
+		camera.fov = 55
 		camera.position = Vector3(0, 1.7, 4)
 		if camera.position.distance_to(drone.position) > 0.05:
 			camera.look_at(drone.position)
+	else:
+		camera.fov = 66
+		orbit_angle += dt * 0.35
+		var target := drone.position + Vector3(0, 1.4, 3.0).rotated(Vector3.UP, orbit_angle)
+		camera.position = camera.position.lerp(target, weight)
+		camera.look_at(drone.position)
