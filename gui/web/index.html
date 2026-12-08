@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SIS-SIMULATOR — Monitor DJI RC 2</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="brand-dot"></span>
+        <div>
+          <h1>SIS-SIMULATOR — Monitor DJI RC 2</h1>
+          <p class="subtitle" id="status-detail">Conectando ao servidor local…</p>
+        </div>
+      </div>
+      <div class="badges">
+        <span class="pill pill-status" id="pill-status">Inicializando</span>
+        <span class="pill pill-mono" id="pill-hz">0.0 Hz</span>
+        <span class="pill pill-mode" id="pill-throttle">Throttle: Full</span>
+        <span class="pill pill-warn hidden" id="pill-failsafe">FAILSAFE ATIVO</span>
+      </div>
+    </header>
+
+    <section class="nodes-bar" aria-label="Dispositivos virtuais">
+      <span class="meta-label">Joystick Linux:</span>
+      <div class="nodes-list" id="device-nodes">
+        <span class="pill pill-node">Aguardando…</span>
+      </div>
+      <span class="meta-label sse-state" id="sse-state">SSE: conectando</span>
+    </section>
+
+    <main class="gimbals-grid">
+      <section class="card gimbal-card">
+        <div class="card-head">
+          <h2>Stick Esquerdo</h2>
+          <span class="axis-tag">Throttle (ABS_Z) · Yaw (ABS_RX)</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="gimbal-left" aria-label="Stick esquerdo Throttle e Yaw"></canvas>
+        </div>
+        <div class="readouts">
+          <div class="readout">
+            <span class="readout-name">THR</span>
+            <span class="readout-val" id="val-throttle-pct">-100%</span>
+            <span class="readout-sub" id="val-throttle-sub">raw --- · out -32768</span>
+          </div>
+          <div class="readout">
+            <span class="readout-name">YAW</span>
+            <span class="readout-val" id="val-yaw-pct">0%</span>
+            <span class="readout-sub" id="val-yaw-sub">raw --- · out 0</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card gimbal-card">
+        <div class="card-head">
+          <h2>Stick Direito</h2>
+          <span class="axis-tag">Pitch (ABS_Y) · Roll (ABS_X)</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="gimbal-right" aria-label="Stick direito Pitch e Roll"></canvas>
+        </div>
+        <div class="readouts">
+          <div class="readout">
+            <span class="readout-name">PITCH</span>
+            <span class="readout-val" id="val-pitch-pct">0%</span>
+            <span class="readout-sub" id="val-pitch-sub">raw --- · out 0</span>
+          </div>
+          <div class="readout">
+            <span class="readout-name">ROLL</span>
+            <span class="readout-val" id="val-roll-pct">0%</span>
+            <span class="readout-sub" id="val-roll-sub">raw --- · out 0</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section class="dials-grid">
+      <article class="card dial-card">
+        <div class="card-head">
+          <h2>Dials</h2>
+          <span class="axis-tag">ABS_RY · ABS_RZ (acionam botões em ±80%)</span>
+        </div>
+        <div class="dial-rows">
+          <div class="dial-row">
+            <div class="dial-meta">
+              <span class="dial-title">Dial Esquerdo <small>(ABS_RY)</small></span>
+              <span class="dial-num" id="val-left_dial-num">0% · raw --- · out 0</span>
+            </div>
+            <div class="bipolar-track">
+              <div class="threshold left" title="-80% botão"></div>
+              <div class="threshold right" title="+80% botão"></div>
+              <div class="center-tick"></div>
+              <div class="bipolar-fill" id="bar-left_dial"></div>
+              <div class="bipolar-thumb" id="thumb-left_dial"></div>
+            </div>
+          </div>
+
+          <div class="dial-row">
+            <div class="dial-meta">
+              <span class="dial-title">Dial Direito <small>(ABS_RZ)</small></span>
+              <span class="dial-num" id="val-right_dial-num">0% · raw --- · out 0</span>
+            </div>
+            <div class="bipolar-track">
+              <div class="threshold left" title="-80% botão"></div>
+              <div class="threshold right" title="+80% botão"></div>
+              <div class="center-tick"></div>
+              <div class="bipolar-fill" id="bar-right_dial"></div>
+              <div class="bipolar-thumb" id="thumb-right_dial"></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card buttons-card">
+        <div class="card-head">
+          <h2>Botões Virtuais</h2>
+          <span class="axis-tag">Numeração jstest (0..3)</span>
+        </div>
+        <div class="buttons-grid" id="buttons-grid">
+          <div class="btn-tile" data-btn="0">
+            <span class="btn-idx">BTN 0</span>
+            <strong class="btn-label">Dial L -</strong>
+            <span class="btn-code">BTN_TRIGGER</span>
+          </div>
+          <div class="btn-tile" data-btn="1">
+            <span class="btn-idx">BTN 1</span>
+            <strong class="btn-label">Dial L +</strong>
+            <span class="btn-code">BTN_THUMB</span>
+          </div>
+          <div class="btn-tile" data-btn="2">
+            <span class="btn-idx">BTN 2</span>
+            <strong class="btn-label">Dial R -</strong>
+            <span class="btn-code">BTN_THUMB2</span>
+          </div>
+          <div class="btn-tile" data-btn="3">
+            <span class="btn-idx">BTN 3</span>
+            <strong class="btn-label">Dial R +</strong>
+            <span class="btn-code">BTN_TOP</span>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="card table-card">
+      <div class="card-head">
+        <h2>Telemetria dos Canais</h2>
+        <span class="axis-tag" id="calibration-tag">Calibração: padrão (364 / 1024 / 1684)</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Canal</th>
+              <th>Eixo Linux</th>
+              <th>Raw DUML</th>
+              <th>Norm</th>
+              <th>Saída uinput</th>
+              <th>Faixa (min / centro / max)</th>
+            </tr>
+          </thead>
+          <tbody id="telemetry-body">
+          </tbody>
+        </table>
+      </div>
+      <footer class="footer-stats">
+        <span id="stat-packets">Pacotes: 0</span>
+        <span id="stat-uptime">Uptime: 0.0 s</span>
+        <span id="stat-target">Taxa alvo: 100 Hz</span>
+      </footer>
+    </section>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
