@@ -1,0 +1,507 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd -- "$(dirname -- "$SCRIPT_PATH")/.." && pwd)"
+
+for extra_bin in "$HOME/.local/bin" "$HOME/bin"; do
+  case ":$PATH:" in
+    *":$extra_bin:"*) ;;
+    *) [[ -d "$extra_bin" ]] && PATH="$extra_bin:$PATH" ;;
+  esac
+done
+export PATH
+
+HOST="${SIS_HOST:-127.0.0.1}"
+PORT="${SIS_PORT:-8795}"
+TOOLBOX="${SIS_TOOLBOX:-dji-rc2}"
+FORCE_TOOLBOX=0
+OPEN_WEB=0
+RUN_FLIGHT=1
+RUN_BRIDGE=1
+DEBUG=0
+CALIBRATE=0
+ACTION="run"
+SCENE=""
+RENDERER="${FLIGHT_RENDERER:-}"
+RATE=""
+ENGINE_ROOT="${RC2_ENGINE_ROOT:-}"
+FLIGHT_ARGS=()
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+BRIDGE_OWNED=0
+BRIDGE_WRAPPER_PID=""
+PIDFILE=""
+LOGFILE=""
+CLEANED=0
+
+usage() {
+  cat <<'EOF'
+Uso: sis-simulator [OPCOES] [-- ARGS_GODOT...]
+
+Inicia a bridge/monitor do DJI RC 2 e o simulador de voo (Godot Flight Lab)
+em um unico comando, encerrando a bridge ao fechar o simulador.
+
+Opcoes:
+  -w, --web               Abre o monitor web no navegador padrao
+      --no-flight         Executa apenas a bridge e o monitor web (sem Godot)
+      --bridge-only       Sinonimo de --no-flight
+      --monitor           Sinonimo de --no-flight
+      --no-bridge         Inicia apenas o simulador Godot (sem bridge)
+      --scene CAMINHO     Carrega um cenario .glb (caminho convertido para absoluto)
+      --renderer METODO   Renderer do Godot (ex.: forward_plus, gl_compatibility)
+      --toolbox NOME      Forca execucao da bridge no toolbox (padrao: dji-rc2)
+      --host HOST         Host HTTP do monitor (padrao: 127.0.0.1)
+      --port PORTA        Porta HTTP do monitor (padrao: 8795)
+      --rate HZ           Taxa de polling da bridge em Hz
+      --engine-root DIR   Caminho do repositorio dji-rc2-linux-joystick
+      --debug             Imprime valores brutos/saida da bridge e logs
+      --calibrate         Executa calibracao interativa do DJI RC 2
+      --smoke-test        Executa smoke test do Flight Lab
+      --install           Instala comando global (~/.local/bin/sis-simulator) e atalho .desktop
+      --uninstall         Remove comando global e atalho .desktop
+  -h, --help              Exibe esta ajuda
+
+Exemplos:
+  sis-simulator
+  sis-simulator --web
+  sis-simulator --no-flight --web
+  sis-simulator --no-bridge
+  sis-simulator --scene ./cenarios/levantamento.glb --renderer gl_compatibility
+EOF
+}
+
+require_value() {
+  local opt="$1"
+  local remaining="$2"
+  if [[ "$remaining" -lt 2 ]]; then
+    echo "Erro: a opcao $opt exige um argumento." >&2
+    exit 2
+  fi
+}
+
+resolve_abs_path() {
+  python3 -c 'import os, sys; print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$1"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -w|--web)
+      OPEN_WEB=1
+      shift
+      ;;
+    --no-flight|--bridge-only|--monitor)
+      RUN_FLIGHT=0
+      shift
+      ;;
+    --no-bridge)
+      RUN_BRIDGE=0
+      shift
+      ;;
+    --scene)
+      require_value "$1" "$#"
+      SCENE="$(resolve_abs_path "$2")"
+      shift 2
+      ;;
+    --scene=*)
+      SCENE="$(resolve_abs_path "${1#--scene=}")"
+      shift
+      ;;
+    --renderer)
+      require_value "$1" "$#"
+      RENDERER="$2"
+      shift 2
+      ;;
+    --renderer=*)
+      RENDERER="${1#--renderer=}"
+      shift
+      ;;
+    --toolbox)
+      require_value "$1" "$#"
+      TOOLBOX="$2"
+      FORCE_TOOLBOX=1
+      shift 2
+      ;;
+    --toolbox=*)
+      TOOLBOX="${1#--toolbox=}"
+      FORCE_TOOLBOX=1
+      shift
+      ;;
+    --host)
+      require_value "$1" "$#"
+      HOST="$2"
+      shift 2
+      ;;
+    --host=*)
+      HOST="${1#--host=}"
+      shift
+      ;;
+    --port)
+      require_value "$1" "$#"
+      PORT="$2"
+      shift 2
+      ;;
+    --port=*)
+      PORT="${1#--port=}"
+      shift
+      ;;
+    --rate)
+      require_value "$1" "$#"
+      RATE="$2"
+      shift 2
+      ;;
+    --rate=*)
+      RATE="${1#--rate=}"
+      shift
+      ;;
+    --engine-root)
+      require_value "$1" "$#"
+      ENGINE_ROOT="$2"
+      shift 2
+      ;;
+    --engine-root=*)
+      ENGINE_ROOT="${1#--engine-root=}"
+      shift
+      ;;
+    --debug)
+      DEBUG=1
+      shift
+      ;;
+    --calibrate)
+      CALIBRATE=1
+      shift
+      ;;
+    --smoke-test)
+      FLIGHT_ARGS+=("--smoke-test")
+      shift
+      ;;
+    --install)
+      ACTION="install"
+      shift
+      ;;
+    --uninstall)
+      ACTION="uninstall"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      while [[ $# -gt 0 ]]; do
+        FLIGHT_ARGS+=("$1")
+        shift
+      done
+      break
+      ;;
+    *)
+      echo "Erro: opcao desconhecida: $1" >&2
+      echo "Use 'sis-simulator --help' para ver as opcoes disponiveis." >&2
+      exit 2
+      ;;
+  esac
+done
+
+install_launcher() {
+  local bin_dir="$HOME/.local/bin"
+  local bin_link="$bin_dir/sis-simulator"
+  local app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  local desktop_file="$app_dir/sis-simulator.desktop"
+
+  mkdir -p "$bin_dir" "$app_dir"
+  ln -sfn "$ROOT/tools/sis-simulator" "$bin_link"
+
+  cat >"$desktop_file" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=SIS-SIMULATOR
+Comment=Simulador de voo e monitor DJI RC 2
+Exec=$bin_link
+Icon=input-gaming
+Terminal=false
+Categories=Simulation;Utility;
+Actions=WithWeb;MonitorOnly;
+
+[Desktop Action WithWeb]
+Name=Abrir com monitor web
+Exec=$bin_link --web
+
+[Desktop Action MonitorOnly]
+Name=Apenas monitor web (RC 2)
+Exec=$bin_link --no-flight --web
+EOF
+
+  echo "Comando instalado: $bin_link -> $ROOT/tools/sis-simulator"
+  echo "Atalho de aplicativo instalado: $desktop_file"
+  case ":$PATH:" in
+    *":$bin_dir:"*) ;;
+    *)
+      echo "Aviso: $bin_dir nao esta no PATH desta sessao." >&2
+      ;;
+  esac
+}
+
+uninstall_launcher() {
+  local bin_link="$HOME/.local/bin/sis-simulator"
+  local app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  local desktop_file="$app_dir/sis-simulator.desktop"
+
+  if [[ -L "$bin_link" ]] || [[ -f "$bin_link" && "$(readlink -f "$bin_link" 2>/dev/null || true)" == "$SCRIPT_PATH" ]]; then
+    rm -f "$bin_link"
+    echo "Removido: $bin_link"
+  else
+    echo "Nao encontrado (ou nao gerenciado): $bin_link"
+  fi
+
+  if [[ -f "$desktop_file" ]]; then
+    rm -f "$desktop_file"
+    echo "Removido: $desktop_file"
+  else
+    echo "Nao encontrado: $desktop_file"
+  fi
+}
+
+if [[ "$ACTION" == "install" ]]; then
+  install_launcher
+  exit 0
+elif [[ "$ACTION" == "uninstall" ]]; then
+  uninstall_launcher
+  exit 0
+fi
+
+if [[ "$CALIBRATE" -eq 0 && "$RUN_BRIDGE" -eq 0 && "$RUN_FLIGHT" -eq 0 ]]; then
+  echo "Erro: --no-bridge e --no-flight nao podem ser usados juntos." >&2
+  exit 2
+fi
+
+if [[ "$RUN_FLIGHT" -eq 1 && "$RUN_BRIDGE" -eq 1 && ( "$HOST" != "127.0.0.1" || "$PORT" != "8795" ) ]]; then
+  echo "Aviso: flight_lab/rc_input.gd consulta http://127.0.0.1:8795/api/state; usando ${HOST}:${PORT} apenas na bridge." >&2
+fi
+
+detect_bridge_mode() {
+  if [[ "$FORCE_TOOLBOX" -eq 1 ]]; then
+    if ! command -v toolbox >/dev/null 2>&1; then
+      echo "Erro: 'toolbox' nao encontrado para --toolbox $TOOLBOX." >&2
+      exit 1
+    fi
+    echo "toolbox"
+    return
+  fi
+
+  if python3 -c 'import usb.core, evdev' >/dev/null 2>&1; then
+    echo "local"
+    return
+  fi
+
+  if command -v toolbox >/dev/null 2>&1; then
+    echo "toolbox"
+    return
+  fi
+
+  echo "Erro: dependencias Python (pyusb, evdev) ausentes no host e 'toolbox' nao encontrado." >&2
+  echo "Use --no-bridge para voar apenas com teclado ou instale pyusb/evdev." >&2
+  exit 1
+}
+
+probe_bridge() {
+  local host="$1"
+  local port="$2"
+  python3 - "$host" "$port" <<'PY'
+import http.client
+import json
+import sys
+
+host, port = sys.argv[1], int(sys.argv[2])
+conn = http.client.HTTPConnection(host, port, timeout=0.4)
+try:
+    conn.request("GET", "/api/state")
+    resp = conn.getresponse()
+    body = resp.read()
+    if resp.status != 200:
+        sys.exit(2)
+    data = json.loads(body.decode("utf-8"))
+    if isinstance(data, dict) and "channels" in data and "status" in data:
+        sys.exit(0)
+    sys.exit(2)
+except ConnectionRefusedError:
+    sys.exit(1)
+except (ValueError, http.client.HTTPException):
+    sys.exit(2)
+except (TimeoutError, OSError):
+    sys.exit(1 if conn.sock is None else 2)
+finally:
+    conn.close()
+PY
+}
+
+cleanup() {
+  if [[ "$CLEANED" -eq 1 ]]; then
+    return
+  fi
+  CLEANED=1
+
+  if [[ "$BRIDGE_OWNED" -eq 1 ]]; then
+    local inner_pid=""
+    if [[ -n "$PIDFILE" && -f "$PIDFILE" ]]; then
+      inner_pid="$(tr -d '[:space:]' < "$PIDFILE" 2>/dev/null || true)"
+    fi
+
+    if [[ "$inner_pid" =~ ^[0-9]+$ ]] && kill -0 "$inner_pid" 2>/dev/null; then
+      kill -INT "$inner_pid" 2>/dev/null || true
+      local i=0
+      while [[ "$i" -lt 25 ]] && kill -0 "$inner_pid" 2>/dev/null; do
+        sleep 0.1
+        i=$((i + 1))
+      done
+      if kill -0 "$inner_pid" 2>/dev/null; then
+        kill -TERM "$inner_pid" 2>/dev/null || true
+        sleep 0.5
+      fi
+      if kill -0 "$inner_pid" 2>/dev/null; then
+        kill -KILL "$inner_pid" 2>/dev/null || true
+      fi
+    fi
+
+    if [[ -n "$BRIDGE_WRAPPER_PID" ]] && kill -0 "$BRIDGE_WRAPPER_PID" 2>/dev/null; then
+      kill -TERM "$BRIDGE_WRAPPER_PID" 2>/dev/null || true
+      wait "$BRIDGE_WRAPPER_PID" 2>/dev/null || true
+    fi
+  fi
+
+  if [[ -n "$PIDFILE" ]]; then
+    rm -f "$PIDFILE"
+  fi
+}
+
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+if [[ "$CALIBRATE" -eq 1 ]]; then
+  BRIDGE_MODE="$(detect_bridge_mode)"
+  CAL_ARGS=(--calibrate)
+  if [[ -n "$ENGINE_ROOT" ]]; then
+    CAL_ARGS+=(--engine-root "$ENGINE_ROOT")
+  fi
+  if [[ "$BRIDGE_MODE" == "toolbox" ]]; then
+    exec toolbox run -c "$TOOLBOX" python3 "$ROOT/run.py" "${CAL_ARGS[@]}"
+  else
+    exec python3 "$ROOT/run.py" "${CAL_ARGS[@]}"
+  fi
+fi
+
+start_bridge() {
+  local mode
+  mode="$(detect_bridge_mode)"
+
+  local bridge_args=(--host "$HOST" --port "$PORT")
+  if [[ -n "$RATE" ]]; then
+    bridge_args+=(--rate "$RATE")
+  fi
+  if [[ -n "$ENGINE_ROOT" ]]; then
+    bridge_args+=(--engine-root "$ENGINE_ROOT")
+  fi
+  if [[ "$DEBUG" -eq 1 ]]; then
+    bridge_args+=(--debug)
+  fi
+
+  mkdir -p "$RUNTIME_DIR"
+  PIDFILE="$(mktemp "${RUNTIME_DIR}/sis-simulator-bridge-XXXXXX.pid")"
+  LOGFILE="${RUNTIME_DIR}/sis-simulator-bridge-${PORT}.log"
+  : >"$LOGFILE"
+
+  local launch_cmd=(sh -c 'echo $$ > "$1"; shift; exec python3 "$@"' _ "$PIDFILE" "$ROOT/run.py" "${bridge_args[@]}")
+  if [[ "$mode" == "toolbox" ]]; then
+    launch_cmd=(toolbox run -c "$TOOLBOX" "${launch_cmd[@]}")
+  fi
+
+  if [[ "$DEBUG" -eq 1 ]]; then
+    "${launch_cmd[@]}" </dev/null > >(tee -a "$LOGFILE") 2>&1 &
+  else
+    "${launch_cmd[@]}" </dev/null >>"$LOGFILE" 2>&1 &
+  fi
+  BRIDGE_WRAPPER_PID=$!
+  BRIDGE_OWNED=1
+
+  local i=0
+  local probe_rc=1
+  while [[ "$i" -lt 100 ]]; do
+    probe_rc=0
+    probe_bridge "$HOST" "$PORT" || probe_rc=$?
+    if [[ "$probe_rc" -eq 0 ]]; then
+      echo "Bridge iniciada ($mode) em http://${HOST}:${PORT} (log: ${LOGFILE})"
+      return 0
+    fi
+    if ! kill -0 "$BRIDGE_WRAPPER_PID" 2>/dev/null; then
+      echo "Erro: a bridge encerrou antes de ficar pronta." >&2
+      if [[ -s "$LOGFILE" ]]; then
+        echo "--- Log da bridge ($LOGFILE) ---" >&2
+        cat "$LOGFILE" >&2
+      fi
+      echo "Dica: para voar apenas com teclado, execute: sis-simulator --no-bridge" >&2
+      exit 1
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+
+  echo "Erro: timeout aguardando a bridge em http://${HOST}:${PORT}." >&2
+  if [[ -s "$LOGFILE" ]]; then
+    echo "--- Log da bridge ($LOGFILE) ---" >&2
+    cat "$LOGFILE" >&2
+  fi
+  exit 1
+}
+
+if [[ "$RUN_BRIDGE" -eq 1 ]]; then
+  probe_rc=0
+  probe_bridge "$HOST" "$PORT" || probe_rc=$?
+  case "$probe_rc" in
+    0)
+      BRIDGE_OWNED=0
+      echo "Reutilizando bridge ativa em http://${HOST}:${PORT}"
+      ;;
+    2)
+      echo "Erro: porta ${PORT} em ${HOST} ja esta ocupada por outro servico." >&2
+      echo "Use --port PORTA para escolher outra porta ou libere ${HOST}:${PORT}." >&2
+      exit 1
+      ;;
+    *)
+      start_bridge
+      ;;
+  esac
+fi
+
+if [[ "$OPEN_WEB" -eq 1 && "$RUN_BRIDGE" -eq 1 ]]; then
+  MONITOR_URL="http://${HOST}:${PORT}"
+  if command -v xdg-open >/dev/null 2>&1; then
+    nohup xdg-open "$MONITOR_URL" >/dev/null 2>&1 &
+    echo "Monitor web aberto no navegador: $MONITOR_URL"
+  else
+    echo "Monitor web disponivel em: $MONITOR_URL"
+  fi
+fi
+
+if [[ "$RUN_FLIGHT" -eq 0 ]]; then
+  if [[ "$BRIDGE_OWNED" -eq 1 ]]; then
+    echo "Monitor ativo em http://${HOST}:${PORT}. Pressione Ctrl+C para encerrar."
+    wait "$BRIDGE_WRAPPER_PID"
+  else
+    echo "Bridge externa continua ativa em http://${HOST}:${PORT}."
+  fi
+  exit 0
+fi
+
+if [[ -n "$SCENE" ]]; then
+  FLIGHT_ARGS=("--scene=$SCENE" "${FLIGHT_ARGS[@]}")
+fi
+if [[ -n "$RENDERER" ]]; then
+  export FLIGHT_RENDERER="$RENDERER"
+fi
+
+echo "Iniciando Flight Lab..."
+flight_rc=0
+"$ROOT/tools/run_flight.sh" "${FLIGHT_ARGS[@]}" || flight_rc=$?
+exit "$flight_rc"

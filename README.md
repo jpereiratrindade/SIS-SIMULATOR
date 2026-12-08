@@ -6,6 +6,33 @@ Interface web e adaptador Python independente para monitorar e operar o controle
 
 ## Executar
 
+### Comando único (`sis-simulator`)
+
+Instale o comando global (`~/.local/bin/sis-simulator`) e o atalho de aplicativo (`.desktop`) uma única vez:
+
+```sh
+./tools/sis-simulator --install
+```
+
+Depois disso, de qualquer diretório, basta rodar:
+
+```sh
+sis-simulator
+```
+
+Esse comando inicia a bridge do DJI RC 2 (ou reutiliza uma já ativa em `127.0.0.1:8795`), abre o simulador de voo no Godot e encerra a bridge automaticamente ao fechar o simulador. Sem instalar globalmente, use `./tools/sis-simulator`.
+
+Opções úteis do `sis-simulator`:
+- `--web` / `-w`: abre também o monitor web no navegador (`http://127.0.0.1:8795`)
+- `--no-flight`: executa apenas a bridge e o monitor web (sem abrir o Godot)
+- `--no-bridge`: inicia apenas o simulador Godot (ex.: voo só no teclado)
+- `--scene CAMINHO.glb`: carrega um cenário GLB no Flight Lab
+- `--renderer gl_compatibility`: altera o renderer do Godot (padrão `forward_plus`)
+- `--calibrate`: executa a calibração interativa do DJI RC 2
+- `--debug`: exibe logs e valores brutos da bridge no terminal
+
+### Execução manual da bridge
+
 Requer Python 3.10+, as dependências do motor (`pyusb`, `evdev`) e a regra udev
 do `dji-rc2-linux-joystick` instalada no host (`sudo ./install-udev.sh`).
 
