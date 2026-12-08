@@ -43,4 +43,11 @@ original.
 toolbox run -c dji-rc2 python3 -m unittest discover -s gui -t . -v
 ```
 
-Licença: [MIT](LICENSE). Proveniência: [ORIGIN.md](ORIGIN.md).
+## Licença e créditos
+
+- Este projeto (`SIS-SIMULATOR`) é distribuído sob a licença [MIT](LICENSE)
+  (`Copyright (c) 2026 José Pedro Trindade`).
+- Consome externamente o projeto
+  [rusty407/dji-rc2-linux-joystick](https://github.com/rusty407/dji-rc2-linux-joystick)
+  (`Copyright (c) 2026 Rusty407`, licença MIT), sem modificar nem embutir seu
+  código-fonte neste repositório. Veja os detalhes em [ORIGIN.md](ORIGIN.md).
