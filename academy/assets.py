@@ -646,6 +646,76 @@ code {
   .workspace { padding: 16px; }
 }
 
+.copilot-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 1080px) {
+  .copilot-grid { grid-template-columns: 1fr; }
+}
+
+.map-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #0a121a;
+}
+
+.tel-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tel-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.tel-label {
+  display: block;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.tel-val {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.event-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 150px;
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+
+.event-log li {
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: #cbd5e1;
+}
+
 @media print {
   body { background: #fff; color: #111; }
   .sidebar, .notice-bar, .topbar-actions { display: none; }
@@ -664,6 +734,7 @@ _ICONS = {
     "assessments": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
     "reports": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
     "admin": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+    "radar": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 12l5-5"/></svg>',
     "lab": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="12" rx="2"/><circle cx="8" cy="13" r="2"/><circle cx="16" cy="13" r="2"/></svg>',
 }
 
@@ -703,3 +774,330 @@ HERO_SVG = """
 
 def icon(name):
     return _ICONS.get(name, "")
+
+
+COPILOT_JS = """(function () {
+  var canvas = document.getElementById("copilot-map");
+  if (!canvas) return;
+  var ctx = canvas.getContext("2d");
+  var rangeMeters = 100;
+  var audioOn = false;
+  var audioCtx = null;
+  var lastState = { collisions: -1, photos: -1, nextCp: -1, warnAt: 0 };
+
+  function ensureAudio() {
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+      var Ctor = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctor();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(function () {});
+    }
+  }
+
+  function beep(freq, dur, type, gainVal) {
+    if (!audioOn) return;
+    ensureAudio();
+    if (!audioCtx) return;
+    try {
+      var osc = audioCtx.createOscillator();
+      var g = audioCtx.createGain();
+      osc.type = type || "sine";
+      osc.frequency.value = freq;
+      g.gain.setValueAtTime(gainVal || 0.08, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + dur + 0.02);
+    } catch (_e) {}
+  }
+
+  function playCue(kind) {
+    if (kind === "radio") {
+      beep(920, 0.07, "sine", 0.07);
+      setTimeout(function () { beep(1240, 0.09, "sine", 0.07); }, 75);
+    } else if (kind === "warn") {
+      beep(480, 0.12, "square", 0.05);
+      setTimeout(function () { beep(380, 0.14, "square", 0.05); }, 135);
+    } else if (kind === "chime") {
+      beep(784, 0.08, "triangle", 0.08);
+      setTimeout(function () { beep(1046, 0.12, "triangle", 0.08); }, 85);
+    }
+  }
+
+  var audioBtn = document.getElementById("copilot-audio-btn");
+  if (audioBtn) {
+    audioBtn.addEventListener("click", function () {
+      audioOn = !audioOn;
+      if (audioOn) {
+        ensureAudio();
+        playCue("radio");
+      }
+      audioBtn.textContent = audioOn ? "Som Co-Pilot: ON" : "Som Co-Pilot: OFF";
+      audioBtn.className = audioOn ? "btn primary" : "btn";
+    });
+  }
+
+  var rangeBtns = document.querySelectorAll("[data-map-range]");
+  rangeBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var val = parseInt(btn.getAttribute("data-map-range") || "100", 10);
+      if (val > 0) rangeMeters = val;
+      rangeBtns.forEach(function (b) {
+        b.className = b === btn ? "btn primary" : "btn";
+      });
+    });
+  });
+
+  document.querySelectorAll("form.copilot-ajax").forEach(function (form) {
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var body = new URLSearchParams(new FormData(form));
+      fetch("/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: body.toString(),
+      }).then(function (res) {
+        if (res.ok) {
+          playCue("radio");
+          var input = form.querySelector('input[name="message"]');
+          if (input) input.value = "";
+          poll();
+        } else {
+          form.submit();
+        }
+      }).catch(function () {
+        form.submit();
+      });
+    });
+  });
+
+  function setTel(key, val) {
+    var el = document.querySelector('[data-tel="' + key + '"]');
+    if (el) el.textContent = val;
+  }
+
+  function toPx(wx, wz, cx, cy, scale) {
+    return [cx + wx * scale, cy + wz * scale];
+  }
+
+  function drawMap(snap) {
+    var w = canvas.width;
+    var h = canvas.height;
+    var cx = w * 0.5;
+    var cy = h * 0.62;
+    var scale = Math.min(w, h) / rangeMeters;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = "#0a121a";
+    ctx.fillRect(0, 0, w, h);
+
+    // Metric grid every 10 m
+    ctx.strokeStyle = "#162433";
+    ctx.lineWidth = 1;
+    for (var m = -120; m <= 120; m += 10) {
+      var gx = cx + m * scale;
+      var gy = cy + m * scale;
+      if (gx >= 0 && gx <= w) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+      }
+      if (gy >= 0 && gy <= h) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+      }
+    }
+
+    var world = snap.world || {};
+    var fenceX = typeof world.fence_x === "number" ? world.fence_x : -18;
+    var fenceZ = world.fence_z || [-12, -88];
+    var f0 = toPx(fenceX, fenceZ[0], cx, cy, scale);
+    var f1 = toPx(fenceX, fenceZ[1], cx, cy, scale);
+    ctx.strokeStyle = "#94785a";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(f0[0], f0[1]); ctx.lineTo(f1[0], f1[1]); ctx.stroke();
+
+    var cabX = typeof world.cables_x === "number" ? world.cables_x : 14;
+    var cabZ = world.cables_z || [-18, -66];
+    var c0 = toPx(cabX, cabZ[0], cx, cy, scale);
+    var c1 = toPx(cabX, cabZ[1], cx, cy, scale);
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(c0[0], c0[1]); ctx.lineTo(c1[0], c1[1]); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#f59e0b";
+    ctx.font = "11px monospace";
+    ctx.fillText("Cabos 8.5m", c0[0] + 6, (c0[1] + c1[1]) * 0.5);
+
+    var tw = world.tower || [16, -28];
+    var twP = toPx(tw[0], tw[1], cx, cy, scale);
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath(); ctx.arc(twP[0], twP[1], 6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#fca5a5";
+    ctx.fillText("Torre 14m", twP[0] + 8, twP[1] + 4);
+
+    // Home Pad
+    var hp = world.home_pad || [0, 0];
+    var hpP = toPx(hp[0], hp[1], cx, cy, scale);
+    ctx.strokeStyle = "#eab308";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(hpP[0], hpP[1], 8, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "#fde047";
+    ctx.font = "bold 11px monospace";
+    ctx.fillText("H", hpP[0] - 4, hpP[1] + 4);
+
+    var latest = snap.latest || {};
+    var g = latest.game || {};
+    if (g.active && Array.isArray(world.checkpoints)) {
+      world.checkpoints.forEach(function (cp, idx) {
+        var cpP = toPx(cp[0], cp[1], cx, cy, scale);
+        var done = idx < (g.next_cp || 0);
+        var curr = idx === (g.next_cp || 0) && !g.finished;
+        ctx.strokeStyle = done ? "#22c55e" : (curr ? "#fbbf24" : "#38bdf8");
+        ctx.lineWidth = curr ? 3 : 2;
+        ctx.beginPath(); ctx.arc(cpP[0], cpP[1], 9, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fillText(String(idx + 1), cpP[0] - 3, cpP[1] + 4);
+      });
+    }
+
+    // Dynamic Home marker if moved
+    if (typeof latest.home_x === "number" && (Math.abs(latest.home_x) > 0.2 || Math.abs(latest.home_z || 0) > 0.2)) {
+      var dh = toPx(latest.home_x, latest.home_z || 0, cx, cy, scale);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.beginPath(); ctx.arc(dh[0], dh[1], 6, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Flight trail
+    var trail = snap.trail || [];
+    if (trail.length > 1) {
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (var i = 0; i < trail.length; i++) {
+        var pt = toPx(trail[i][0], trail[i][1], cx, cy, scale);
+        if (i === 0) ctx.moveTo(pt[0], pt[1]);
+        else ctx.lineTo(pt[0], pt[1]);
+      }
+      ctx.stroke();
+    }
+
+    // Drone marker
+    if (typeof latest.pos_x === "number") {
+      var dp = toPx(latest.pos_x, latest.pos_z || 0, cx, cy, scale);
+      var rad = ((latest.heading_deg || 0) * Math.PI) / 180.0;
+      ctx.save();
+      ctx.translate(dp[0], dp[1]);
+      ctx.rotate(rad);
+      ctx.fillStyle = latest.armed ? "#22c55e" : "#38bdf8";
+      ctx.beginPath();
+      ctx.moveTo(0, -11);
+      ctx.lineTo(8, 8);
+      ctx.lineTo(0, 4);
+      ctx.lineTo(-8, 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Scale legend
+    ctx.fillStyle = "#8ea0b5";
+    ctx.font = "11px monospace";
+    ctx.fillText("N (-Z) ↑   Escala: " + rangeMeters + "m   Pontos no rastro: " + trail.length, 12, 20);
+  }
+
+  function updateDom(snap) {
+    var statusEl = document.getElementById("copilot-status");
+    var latest = snap.latest || {};
+    var online = !!snap.online;
+    if (statusEl) {
+      statusEl.textContent = online
+        ? "FLIGHT LAB CONECTADO (" + (snap.age_ms || 0) + " ms)"
+        : "AGUARDANDO FLIGHT LAB (abra sis-simulator)";
+      statusEl.className = online ? "pill ok" : "pill warn";
+    }
+
+    var fs = snap.flight_state || {};
+    setTel("scenario", latest.scenario || fs.scenario || "LIVRE");
+    setTel("mode", latest.mode || "—");
+    setTel("alt", typeof latest.alt_m === "number" ? latest.alt_m.toFixed(1) + " m" : "—");
+    setTel("speed", typeof latest.speed_ms === "number" ? latest.speed_ms.toFixed(1) + " m/s" : "—");
+    setTel("dist", typeof latest.dist_home_m === "number" ? latest.dist_home_m.toFixed(1) + " m" : "—");
+    setTel("heading", typeof latest.heading_deg === "number" ? Math.round(latest.heading_deg) + "°" : "—");
+    setTel("battery", typeof latest.battery_pct === "number" ? latest.battery_pct.toFixed(0) + "% (" + (latest.voltage || 0).toFixed(1) + "V)" : "—");
+    setTel("gnss", latest.gnss_enabled === false ? "ATTI (0 sat)" : ("GNSS " + (latest.satellites != null ? latest.satellites : "18")));
+    setTel("signal", typeof latest.signal_pct === "number" ? latest.signal_pct.toFixed(0) + "%" : "—");
+    setTel("wind", typeof latest.wind_speed_ms === "number" ? latest.wind_speed_ms.toFixed(1) + " m/s" : "—");
+    setTel("gimbal", typeof latest.gimbal_deg === "number" ? latest.gimbal_deg.toFixed(0) + "° / " + (latest.zoom_factor || 1).toFixed(1) + "x" : "—");
+    setTel("media", (latest.photo_count || 0) + " foto(s) / " + (latest.clips_count || 0) + " clip(s)");
+    setTel("collisions", String(latest.collisions || 0));
+
+    var g = latest.game || {};
+    var gameBox = document.getElementById("copilot-game-line");
+    if (gameBox) {
+      gameBox.textContent = g.active
+        ? (g.finished ? ("GAME FINALIZADO: " + (g.medal || "CONCLUÍDO") + " (" + g.score + " pts)") : ("GAME ATIVO: Score " + g.score + " · CP " + g.next_cp + "/" + g.total_cp + " · " + g.time_left_s + "s"))
+        : "Modo Game inativo no Flight Lab";
+    }
+
+    var warnList = [];
+    if (latest.critical_autoland) warnList.push("Bateria crítica <= 10%");
+    if (typeof latest.signal_pct === "number" && latest.signal_pct <= 0.5) warnList.push("Sinal O4 perdido");
+    if (latest.gnss_enabled === false) warnList.push("Modo ATTI (sem GNSS)");
+    if (latest.apas_braking) warnList.push("APAS freando");
+    if (latest.high_wind_warning) warnList.push("Vento forte >= 10 m/s");
+    if (latest.rth_active) warnList.push("RTH ativo (" + (latest.rth_phase || "") + ")");
+    var warnEl = document.getElementById("copilot-warnings");
+    if (warnEl) {
+      warnEl.textContent = warnList.length ? ("Alertas: " + warnList.join(" · ")) : "Sem alertas críticos ativos.";
+    }
+
+    // Audio notifications on state transitions
+    if (lastState.collisions >= 0 && (latest.collisions || 0) > lastState.collisions) {
+      playCue("warn");
+    } else if (lastState.photos >= 0 && (latest.photo_count || 0) > lastState.photos) {
+      playCue("chime");
+    } else if (g.active && lastState.nextCp >= 0 && (g.next_cp || 0) > lastState.nextCp) {
+      playCue("chime");
+    }
+    var nowMs = Date.now();
+    if (online && (latest.critical_autoland || (typeof latest.signal_pct === "number" && latest.signal_pct <= 0.5)) && nowMs - lastState.warnAt > 3000) {
+      playCue("warn");
+      lastState.warnAt = nowMs;
+    }
+    lastState.collisions = latest.collisions || 0;
+    lastState.photos = latest.photo_count || 0;
+    lastState.nextCp = g.next_cp || 0;
+
+    var logEl = document.getElementById("copilot-events");
+    if (logEl) {
+      while (logEl.firstChild) logEl.removeChild(logEl.firstChild);
+      var evs = snap.events || [];
+      if (!evs.length) {
+        var emptyLi = document.createElement("li");
+        emptyLi.textContent = "Aguardando eventos do simulador...";
+        logEl.appendChild(emptyLi);
+      } else {
+        evs.forEach(function (item) {
+          var li = document.createElement("li");
+          li.textContent = item;
+          logEl.appendChild(li);
+        });
+      }
+    }
+  }
+
+  function poll() {
+    fetch("/api/telemetry", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (snap) {
+        drawMap(snap);
+        updateDom(snap);
+      })
+      .catch(function () {});
+  }
+
+  poll();
+  setInterval(poll, 250);
+})();
+"""

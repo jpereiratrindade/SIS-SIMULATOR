@@ -107,6 +107,8 @@ def render_layout(
         for key, href, label, ic in env_links
     )
     nav_labs = (
+        f'<a class="nav-link{" active" if active == "copilot" else ""}" href="/copilot">'
+        f'{assets.icon("radar")}<span>Co-Pilot (Telemetria)</span></a>'
         f'<a class="nav-link{" active" if active == "flight_lab" else ""}" href="/missions#flight-lab">'
         f'{assets.icon("lab")}<span>Flight Lab</span></a>'
         f'<a class="nav-link" href="{esc(monitor_url)}" target="_blank" rel="noopener noreferrer">'
@@ -162,8 +164,8 @@ def render_layout(
         "</nav>"
         f"{mode_box}"
         '<div class="sidebar-foot">'
-        "<strong>ACADEMY-EXP00-D</strong>"
-        "Sincronização local ao vivo com Flight Lab (<code>127.0.0.1:8796/api/flight-state</code>), sem SIS-IDENTITY."
+        "<strong>ACADEMY-EXP00-E</strong>"
+        "Telemetria, Co-Pilot e sincronização bidirecional na porta 8796, sem SIS-IDENTITY."
         "</div>"
         "</aside>"
         '<main class="workspace">'
@@ -816,6 +818,110 @@ def render_game(data, token, monitor_url):
         )
 
     return rules_card + f'<div class="grid-3">{"".join(cards)}</div>'
+
+
+def _copilot_btn(token, kind, label, value="", message="", btn_class="btn"):
+    fields = hidden("kind", kind)
+    if value != "":
+        fields += hidden("value", value)
+    if message != "":
+        fields += hidden("message", message)
+    return (
+        '<form method="post" action="/action" class="copilot-ajax">'
+        f'{hidden("csrf", token)}{hidden("action", "copilot_cmd")}{hidden("next", "/copilot")}{fields}'
+        f'<button type="submit" class="{esc(btn_class)}">{esc(label)}</button>'
+        "</form>"
+    )
+
+
+def render_copilot(data, token, monitor_url):
+    metrics = [
+        ("Cenário", "scenario"),
+        ("Modo voo", "mode"),
+        ("Altitude", "alt"),
+        ("Velocidade", "speed"),
+        ("Dist. Home", "dist"),
+        ("Rumo", "heading"),
+        ("Bateria", "battery"),
+        ("GNSS / ATTI", "gnss"),
+        ("Sinal O4", "signal"),
+        ("Vento", "wind"),
+        ("Gimbal / Zoom", "gimbal"),
+        ("Mídia", "media"),
+        ("Colisões", "collisions"),
+    ]
+    tel_cards = "".join(
+        f'<div class="tel-item"><span class="tel-label">{esc(lbl)}</span>'
+        f'<span class="tel-val" data-tel="{esc(key)}">—</span></div>'
+        for lbl, key in metrics
+    )
+
+    top_status = (
+        '<section class="card">'
+        '<div class="card-head">'
+        '<div class="action-row">'
+        '<span id="copilot-status" class="pill warn">AGUARDANDO FLIGHT LAB</span>'
+        '<span id="copilot-game-line" class="pill">Modo Game inativo no Flight Lab</span>'
+        "</div>"
+        '<div class="action-row">'
+        '<button type="button" id="copilot-audio-btn" class="btn">Som Co-Pilot: OFF</button>'
+        f'<a class="btn" href="{esc(monitor_url)}" target="_blank" rel="noopener noreferrer">Monitor RC 2 ↗</a>'
+        "</div>"
+        "</div>"
+        '<p id="copilot-warnings" class="muted" style="margin:0">Sem alertas críticos ativos.</p>'
+        "</section>"
+    )
+
+    left_map = (
+        '<section class="card">'
+        '<div class="card-head"><h2>Mapa tático de deslocamento 2D</h2>'
+        '<div class="action-row">'
+        '<button type="button" class="btn" data-map-range="60">60m</button>'
+        '<button type="button" class="btn primary" data-map-range="100">100m</button>'
+        '<button type="button" class="btn" data-map-range="150">150m</button>'
+        + _copilot_btn(token, "clear_trail", "Limpar rastro", btn_class="btn warn")
+        + "</div></div>"
+        '<canvas id="copilot-map" class="map-canvas" width="680" height="460"></canvas>'
+        '<p class="muted" style="margin:10px 0 0;font-size:0.8rem">Rastro azul em tempo real (~5 Hz). Torre 14m (vermelho), cabos 8,5m (tracejado âmbar), anéis 3D (quando Game ativo) e seta de proa do drone.</p>'
+        "</section>"
+    )
+
+    right_col = (
+        '<div style="display:grid;gap:14px">'
+        '<section class="card"><h2>Telemetria em tempo real</h2>'
+        f'<div class="tel-grid">{tel_cards}</div>'
+        "</section>"
+        '<section class="card"><h2>Console de intervenção do Co-Pilot</h2>'
+        '<form method="post" action="/action" class="copilot-ajax" style="margin-bottom:10px">'
+        f'{hidden("csrf", token)}{hidden("action", "copilot_cmd")}{hidden("next", "/copilot")}{hidden("kind", "callout")}'
+        '<div class="form-inline">'
+        + text_field("message", "Aviso de rádio no HUD do piloto", max_len=120, placeholder="Ex.: Suba acima de 16m antes do RTH!")
+        + '<button type="submit" class="btn primary">Enviar aviso</button>'
+        "</div></form>"
+        '<div class="action-row" style="margin-bottom:10px">'
+        + _copilot_btn(token, "callout", "Suba p/ 16m", message="Co-Pilot: Suba acima de 16m para RTH!")
+        + _copilot_btn(token, "callout", "Atenção Cabos", message="Co-Pilot: Atenção ao cabo aéreo à direita (8.5m)!")
+        + _copilot_btn(token, "callout", "Retornar Home", message="Co-Pilot: Retorne e pouse no Home Pad.")
+        + "</div>"
+        '<p class="muted" style="margin:0 0 8px;font-size:0.8rem">Injetar desafios e comandos remotos:</p>'
+        '<div class="action-row">'
+        + _copilot_btn(token, "wind", "Vento Calmo", value="0")
+        + _copilot_btn(token, "wind", "Vento Forte 12m/s", value="3", btn_class="btn warn")
+        + _copilot_btn(token, "gnss", "Alternar GNSS/ATTI", btn_class="btn warn")
+        + _copilot_btn(token, "signal_loss", "Perda O4 (6s)", btn_class="btn danger")
+        + _copilot_btn(token, "battery", "Bateria 23%", value="23", btn_class="btn warn")
+        + _copilot_btn(token, "battery", "Bateria 100%", value="100")
+        + _copilot_btn(token, "rth", "Home (RTH)", btn_class="btn primary")
+        + _copilot_btn(token, "pause", "Flight Pause")
+        + _copilot_btn(token, "reset_drone", "Reset Drone", btn_class="btn danger")
+        + "</div></section>"
+        '<section class="card"><h2>Log de eventos</h2>'
+        '<ul id="copilot-events" class="event-log"><li>Aguardando eventos do simulador...</li></ul>'
+        "</section>"
+        "</div>"
+    )
+
+    return top_status + f'<div class="copilot-grid">{left_map}{right_col}</div>' + '<script src="/copilot.js" defer></script>'
 
 
 def render_assessments(data, token):

@@ -9,10 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import assets, store, views
+from . import assets, store, telemetry, views
 
 MONITOR = "http://127.0.0.1:8795/"
-_ALLOWED_NEXT = {"/", "/admin", "/courses", "/cohorts", "/student", "/missions", "/game", "/assessments", "/reports"}
+_ALLOWED_NEXT = {"/", "/admin", "/courses", "/cohorts", "/student", "/missions", "/game", "/copilot", "/assessments", "/reports"}
 _STUDENT_NEXT_RE = re.compile(r"^/student\?id=[1-9][0-9]*$")
 
 
@@ -39,7 +39,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         )
         if extra_headers:
             for k, v in extra_headers.items():
@@ -48,10 +48,22 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def allowed(self):
-        return self.headers.get("Host") in {
-            f"127.0.0.1:{self.server.server_port}",
-            f"localhost:{self.server.server_port}",
-        }
+        host = self.headers.get("Host") or ""
+        bind = getattr(self.server, "bind_host", "127.0.0.1")
+        if bind == "127.0.0.1":
+            return host in {
+                f"127.0.0.1:{self.server.server_port}",
+                f"localhost:{self.server.server_port}",
+            }
+        return bool(host) and not any(ch.isspace() for ch in host) and host.endswith(f":{self.server.server_port}")
+
+    def _origin_ok(self):
+        origin = self.headers.get("Origin")
+        expected_origin = f'http://{self.headers.get("Host")}'
+        if origin and origin != expected_origin:
+            fetch_site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+            return origin == "null" and fetch_site == "same-origin"
+        return True
 
     def do_GET(self):
         if not self.allowed():
@@ -61,16 +73,25 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/academy.css":
             return self.send(200, assets.CSS, "text/css; charset=utf-8")
+        if path == "/copilot.js":
+            return self.send(200, assets.COPILOT_JS, "application/javascript; charset=utf-8")
         if path == "/api/flight-state":
-            return self.send(200, json.dumps(store.get_flight_state(self.server.db_path)), "application/json")
+            fstate = store.get_flight_state(self.server.db_path)
+            fstate["copilot"] = self.server.telemetry.latest_copilot()
+            return self.send(200, json.dumps(fstate), "application/json")
+        if path == "/api/telemetry":
+            fstate = store.get_flight_state(self.server.db_path)
+            return self.send(200, json.dumps(self.server.telemetry.snapshot(fstate)), "application/json")
         if path == "/health":
             fstate = store.get_flight_state(self.server.db_path)
             payload = {
                 "status": "ok",
                 "mode": "local-demo",
                 "operation_mode": fstate["operation_mode"],
-                "version": "ACADEMY-EXP00-D",
+                "version": "ACADEMY-EXP00-E",
                 "flight_sync": True,
+                "copilot": True,
+                "flight_online": self.server.telemetry.is_online(),
                 "active_scenario": fstate["scenario"],
                 "command_seq": fstate["command_seq"],
                 "identity": False,
@@ -189,6 +210,19 @@ class Handler(BaseHTTPRequestHandler):
             )
             return self.send(200, html_out)
 
+        if path == "/copilot":
+            body = views.render_copilot(data, self.server.token, MONITOR)
+            html_out = views.render_layout(
+                "copilot",
+                "Co-Pilot · Telemetria ao vivo",
+                "Monitoramento de deslocamento, telemetria em tempo real e intervenção à distância",
+                body,
+                MONITOR,
+                top_actions='<a class="btn" href="/game">Arena Game 3D</a><a class="btn" href="/missions">Missões</a>',
+                **layout_ctx,
+            )
+            return self.send(200, html_out)
+
         if path == "/assessments":
             body = views.render_assessments(data, self.server.token)
             html_out = views.render_layout(
@@ -226,17 +260,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send(403, "Host inválido.", "text/plain; charset=utf-8")
+        if not self._origin_ok():
+            return self.send(403, "Origem inválida.", "text/plain; charset=utf-8")
+        if self.path == "/api/telemetry":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 8192 or self.headers.get_content_type() != "application/json":
+                    raise ValueError("Telemetria inválida.")
+                payload = json.loads(self.rfile.read(size).decode("utf-8"))
+                self.server.telemetry.ingest(payload)
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                return self.send(400, '{"status":"error"}', "application/json")
+            return self.send(200, '{"status":"ok"}', "application/json")
         if self.path != "/action":
             return self.send(
                 404,
                 views.render_layout("dashboard", "Não encontrado", "", '<section class="card">Rota inválida.</section>', MONITOR),
             )
-        origin = self.headers.get("Origin")
-        expected_origin = f'http://{self.headers.get("Host")}'
-        if origin and origin != expected_origin:
-            fetch_site = (self.headers.get("Sec-Fetch-Site") or "").lower()
-            if not (origin == "null" and fetch_site == "same-origin"):
-                return self.send(403, "Origem inválida.", "text/plain; charset=utf-8")
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 16384 or self.headers.get_content_type() != "application/x-www-form-urlencoded":
@@ -248,7 +288,14 @@ class Handler(BaseHTTPRequestHandler):
             if not secrets.compare_digest(fields.get("csrf", ""), self.server.token):
                 return self.send(403, "Token inválido.", "text/plain; charset=utf-8")
             action = fields["action"]
-            store.apply(self.server.db_path, action, fields)
+            if action == "copilot_cmd":
+                self.server.telemetry.issue_copilot(
+                    fields.get("kind", ""),
+                    fields.get("value", ""),
+                    fields.get("message", ""),
+                )
+            else:
+                store.apply(self.server.db_path, action, fields)
         except (ValueError, KeyError, OverflowError, sqlite3.IntegrityError):
             err_html = views.render_layout(
                 "admin",
@@ -265,13 +312,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def make_server(db_path, port=8796, initial_mode=None):
+def make_server(db_path, port=8796, initial_mode=None, host="127.0.0.1"):
     store.initialize(db_path)
     if initial_mode is not None:
         store.apply(db_path, "set_mode", {"mode": initial_mode})
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.bind_host = host
     httpd.db_path = db_path
     httpd.token = secrets.token_urlsafe(32)
+    httpd.telemetry = telemetry.TelemetryHub()
     return httpd
 
 
@@ -284,15 +333,20 @@ def main(argv=None):
     parser.add_argument("--db", type=Path, default=default)
     parser.add_argument("--port", type=int, default=8796)
     parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Endereço de escuta (use 0.0.0.0 para permitir Co-Pilot na rede local)",
+    )
+    parser.add_argument(
         "--mode",
         choices=store.OPERATION_MODES,
         default=None,
         help="Define o modo inicial de operação (demo carrega dados fictícios se o banco estiver vazio)",
     )
     args = parser.parse_args(argv)
-    with make_server(args.db, args.port, initial_mode=args.mode) as httpd:
+    with make_server(args.db, args.port, initial_mode=args.mode, host=args.host) as httpd:
         active_mode = store.get_operation_mode(args.db)
-        print(f"Academy EXP00-D [modo: {active_mode}]: http://127.0.0.1:{httpd.server_port}", flush=True)
+        print(f"Academy EXP00-E [modo: {active_mode}]: http://{args.host}:{httpd.server_port}", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

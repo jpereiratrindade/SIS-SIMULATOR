@@ -107,12 +107,14 @@ class AcademyTest(unittest.TestCase):
         status, headers, health_raw = self.get_with_headers("/health")
         self.assertEqual(status, 200)
         health = json.loads(health_raw)
-        self.assertEqual(health["version"], "ACADEMY-EXP00-D")
+        self.assertEqual(health["version"], "ACADEMY-EXP00-E")
         self.assertTrue(health["flight_sync"])
+        self.assertTrue(health["copilot"])
         self.assertIn("default-src 'none'", headers.get("Content-Security-Policy", ""))
 
         for route, marker in [
             ("/academy.css", "--sidebar"),
+            ("/copilot.js", "/api/telemetry"),
             ("/", "Ambiente de formação"),
             ("/admin", "Registros locais"),
             ("/courses", "Cursos e módulos"),
@@ -120,6 +122,7 @@ class AcademyTest(unittest.TestCase):
             ("/student", "Área do aluno"),
             ("/missions", "INSPECAO_FOTO"),
             ("/game", "Arena Game 3D"),
+            ("/copilot", "Mapa tático de deslocamento 2D"),
             ("/assessments", "Registrar observação manual"),
             ("/reports", "Exportação e impressão local"),
             ("/reports.csv", "student_alias,course_title"),
@@ -263,7 +266,7 @@ class AcademyTest(unittest.TestCase):
 
     def test_flight_state_api_and_launch_mission(self):
         initial = json.loads(self.get("/api/flight-state"))
-        self.assertEqual(initial["version"], "ACADEMY-EXP00-D")
+        self.assertEqual(initial["version"], "ACADEMY-EXP00-E")
         self.assertEqual(initial["scenario"], "LIVRE")
         self.assertEqual(initial["operation_mode"], "local")
         seq0 = initial["command_seq"]
@@ -317,3 +320,55 @@ class AcademyTest(unittest.TestCase):
         self.assertEqual(local_state["operation_mode_label"], "LOCAL")
         self.assertEqual(local_state["scenario"], "LIVRE")
         self.assertGreater(local_state["command_seq"], launched["command_seq"])
+
+    def test_copilot_telemetry_and_remote_commands(self):
+        initial_tel = json.loads(self.get("/api/telemetry"))
+        self.assertFalse(initial_tel["online"])
+        self.assertEqual(initial_tel["trail"], [])
+
+        def post_tel(payload, headers=None):
+            hdrs = {"Content-Type": "application/json", **(headers or {})}
+            req = Request(self.base + "/api/telemetry", data=json.dumps(payload).encode("utf-8"), headers=hdrs)
+            with self.opener.open(req, timeout=3) as r:
+                return json.loads(r.read().decode())
+
+        with self.assertRaises(HTTPError) as err_origin:
+            post_tel({"pos_x": 1.0}, headers={"Origin": "https://evil.example"})
+        with err_origin.exception:
+            self.assertEqual(err_origin.exception.code, 403)
+
+        self.assertEqual(
+            post_tel({"pos_x": 0.0, "pos_z": 0.0, "alt_m": 4.2, "armed": True, "scenario": "INSPECAO_FOTO"})["status"],
+            "ok",
+        )
+        self.assertEqual(
+            post_tel({"pos_x": 2.5, "pos_z": -8.0, "alt_m": 6.5, "armed": True, "photo_count": 1, "scenario": "INSPECAO_FOTO"})["status"],
+            "ok",
+        )
+
+        snap = json.loads(self.get("/api/telemetry"))
+        self.assertTrue(snap["online"])
+        self.assertEqual(len(snap["trail"]), 2)
+        self.assertEqual(snap["latest"]["alt_m"], 6.5)
+        self.assertEqual(snap["latest"]["photo_count"], 1)
+
+        self.post("copilot_cmd", kind="callout", message="Suba para 18m", next="/copilot")
+        fs1 = json.loads(self.get("/api/flight-state"))
+        self.assertEqual(fs1["copilot"]["kind"], "callout")
+        self.assertEqual(fs1["copilot"]["message"], "Suba para 18m")
+        self.assertEqual(fs1["copilot"]["seq"], 1)
+
+        self.post("copilot_cmd", kind="wind", value="3", next="/copilot")
+        fs2 = json.loads(self.get("/api/flight-state"))
+        self.assertEqual(fs2["copilot"]["kind"], "wind")
+        self.assertEqual(fs2["copilot"]["value"], 3)
+        self.assertEqual(fs2["copilot"]["seq"], 2)
+
+        self.post("copilot_cmd", kind="clear_trail", next="/copilot")
+        cleared_snap = json.loads(self.get("/api/telemetry"))
+        self.assertEqual(cleared_snap["trail"], [])
+
+        with self.assertRaises(HTTPError) as err_kind:
+            self.post("copilot_cmd", kind="invalido", next="/copilot")
+        with err_kind.exception:
+            self.assertEqual(err_kind.exception.code, 400)

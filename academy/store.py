@@ -248,7 +248,7 @@ def _get_flight_state(db):
         seq = 0
     return {
         "status": "ok",
-        "version": "ACADEMY-EXP00-D",
+        "version": "ACADEMY-EXP00-E",
         "operation_mode": mode,
         "operation_mode_label": MODE_LABELS.get(mode, "LOCAL"),
         "game_time_limit_s": 120,
