@@ -220,6 +220,24 @@
       "status": "planned"
     },
     {
+      "experience_id": "FARM-DEMO-001",
+      "revision": 1,
+      "world_id": "FARM",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["demo", "local"],
+      "title": "Fazenda Experimental · Agricultura digital",
+      "summary": "Sobrevoo pelas 6 parcelas experimentais, caminhos de serviço, galpão e mangueira alternando FPV e nadir.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "free_flight", "points": 0}
+      ],
+      "requires": ["flight", "photo", "plots"],
+      "status": "ready"
+    },
+    {
       "experience_id": "FARM-COURSE-001",
       "revision": 1,
       "world_id": "FARM",
@@ -235,7 +253,7 @@
         {"id": "o1", "type": "nadir_grid", "points": 100}
       ],
       "requires": ["plots", "nadir_capture"],
-      "status": "planned"
+      "status": "ready"
     }
   ]
 }

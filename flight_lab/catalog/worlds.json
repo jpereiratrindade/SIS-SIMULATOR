@@ -49,15 +49,22 @@
       "world_id": "FARM",
       "revision": 1,
       "title": "Fazenda Experimental",
-      "description": "Ambiente rural sintético com parcelas agrícolas demarcadas, caminhos de serviço, galpão, mangueira e heliponto.",
+      "description": "Ambiente rural sintético com 6 parcelas agrícolas demarcadas (plot_01..plot_06), caminhos de serviço, galpão, mangueira e heliponto.",
       "implementation": "res://worlds/farm/world.gd",
       "coordinate_system": "godot_local_y_up_m",
       "bounds_m": {"min": [-200.0, 0.0, -200.0], "max": [200.0, 80.0, 200.0]},
       "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
-      "capabilities": ["flight", "photo", "flat_ground"],
+      "capabilities": ["flight", "photo", "flat_ground", "plots", "nadir_capture"],
       "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH"],
-      "targets": [],
-      "status": "planned"
+      "targets": [
+        {"id": "plot_01", "type": "plot", "label": "Parcela 01 · Milho irrigado (T1)"},
+        {"id": "plot_02", "type": "plot", "label": "Parcela 02 · Soja cobertura (T2)"},
+        {"id": "plot_03", "type": "plot", "label": "Parcela 03 · Pastagem nativa (T3)"},
+        {"id": "plot_04", "type": "plot", "label": "Parcela 04 · Preparo mínimo (T4)"},
+        {"id": "plot_05", "type": "plot", "label": "Parcela 05 · Trigo ciclo curto (T5)"},
+        {"id": "plot_06", "type": "plot", "label": "Parcela 06 · Consórcio forrageiro (T6)"}
+      ],
+      "status": "ready"
     }
   ]
 }

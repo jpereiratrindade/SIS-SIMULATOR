@@ -241,8 +241,8 @@ func _smoke_test() -> void:
 			get_tree().quit(11)
 			return
 	_apply_world("LEGACY")
-	# W05: Invalid or planned worlds must reject safely keeping previous world
-	var bad_planned := world_loader.load_world("FARM")
+	# W05: Invalid or unimplemented worlds must reject safely keeping previous world
+	var bad_planned := world_loader.load_world("CAMPUS")
 	var bad_unknown := world_loader.load_world("NO_SUCH_WORLD")
 	if bool(bad_planned.get("ok", false)) or bool(bad_unknown.get("ok", false)) or current_world_id != "LEGACY":
 		push_error("FLIGHT_WORLD_REJECT_FAILED")
@@ -324,6 +324,24 @@ func _smoke_test() -> void:
 		push_error("FLIGHT_ONBOARD_CAMERA_FAILED")
 		get_tree().quit(19)
 		return
+	# WORLDS-EXP00-D: FARM world + 6 identifiable plots + nadir capture footprint + 20 switches across all 4 worlds
+	if not _apply_world("FARM") or world_plots.size() != 6:
+		push_error("FLIGHT_FARM_WORLD_FAILED")
+		get_tree().quit(20)
+		return
+	var fp_farm := onboard_cam.estimate_ground_footprint(35.0, -90.0, 80.0, Vector3(0.0, 35.25, -36.0), 0.0, world_plots)
+	var cov: Array = fp_farm.get("covered_plots", [])
+	if not bool(fp_farm.get("nadir_mode", false)) or not ("plot_02" in cov) or str(fp_farm.get("provenance", "")) != "simulated_nadir_not_orthomosaic":
+		push_error("FLIGHT_FARM_NADIR_FAILED")
+		get_tree().quit(21)
+		return
+	var all_worlds := ["LEGACY", "ARENA", "PAMPA", "FARM"]
+	for sw_i in range(20):
+		var tw: String = all_worlds[sw_i % all_worlds.size()]
+		if not _apply_world(tw) or world_loader.get_world_child_count() != 1:
+			push_error("FLIGHT_4WORLD_SWITCH_FAILED")
+			get_tree().quit(22)
+			return
 	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
 	for i in range(4):
@@ -342,6 +360,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_WORLDS_EXP00_A_READY")
 	print("FLIGHT_WORLDS_EXP00_B_READY")
 	print("FLIGHT_WORLDS_EXP00_C_READY")
+	print("FLIGHT_WORLDS_EXP00_D_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:

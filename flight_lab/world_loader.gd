@@ -6,6 +6,7 @@ const WORLD_SCRIPTS := {
 	"LEGACY": "res://worlds/legacy/world.gd",
 	"ARENA": "res://worlds/arena/world.gd",
 	"PAMPA": "res://worlds/pampa/world.gd",
+	"FARM": "res://worlds/farm/world.gd",
 }
 
 var world_root: Node3D = Node3D.new()

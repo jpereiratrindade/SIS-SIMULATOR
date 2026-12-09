@@ -47,7 +47,7 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
         self.assertTrue(cat["worlds_by_id"]["LEGACY"]["playable"])
         self.assertTrue(cat["worlds_by_id"]["ARENA"]["playable"])
         self.assertTrue(cat["worlds_by_id"]["PAMPA"]["playable"])
-        self.assertFalse(cat["worlds_by_id"]["FARM"]["playable"])
+        self.assertTrue(cat["worlds_by_id"]["FARM"]["playable"])
 
         # Reject traversal path
         bad_w = {"schema_version": "1.0", "worlds": [dict(cat["worlds"][0], implementation="res://worlds/../secret.gd")]}
@@ -99,9 +99,9 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
         self.assertEqual(st2["operation_mode"], "demo")
         self.assertNotEqual(st2["command_id"], st1["command_id"])
 
-        # Planned / unknown worlds & experiences must return 400 and preserve current state
+        # Unimplemented / unknown worlds & planned experiences must return 400 and preserve current state
         for action, field, val in [
-            ("launch_world", "world_id", "FARM"),
+            ("launch_world", "world_id", "CAMPUS"),
             ("launch_world", "world_id", "NO_SUCH_WORLD"),
             ("launch_experience", "experience_id", "PAMPA-GAME-001"),
             ("launch_experience", "experience_id", "NO_SUCH_EXP"),
@@ -184,3 +184,27 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
         self.assertEqual(st["world_id"], "PAMPA")
         self.assertEqual(st["experience_id"], "PAMPA-DEMO-001")
         self.assertEqual(st["operation_mode"], "demo")
+
+    def test_farm_world_and_nadir_experiences(self):
+        cat = worlds.load_catalog()
+        farm = cat["worlds_by_id"]["FARM"]
+        self.assertEqual(farm["status"], "ready")
+        self.assertIn("plots", farm["capabilities"])
+        self.assertIn("nadir_capture", farm["capabilities"])
+        self.assertEqual(len(farm["targets"]), 6)
+
+        for eid, exp_mode, exp_scen in [
+            ("FARM-DEMO-001", "demo", "LIVRE"),
+            ("FARM-COURSE-001", "course", "INSPECAO_FOTO"),
+        ]:
+            self._post("launch_experience", experience_id=eid, mode=exp_mode, next="/worlds")
+            st = self._get_json("/api/flight-state")
+            self.assertEqual(st["world_id"], "FARM")
+            self.assertEqual(st["experience_id"], eid)
+            self.assertEqual(st["operation_mode"], exp_mode)
+            self.assertEqual(st["scenario"], exp_scen)
+
+        with self.opener.open(self.base + "/worlds", timeout=3) as r:
+            worlds_html = r.read().decode("utf-8")
+        for wid in ("LEGACY", "ARENA", "PAMPA", "FARM"):
+            self.assertIn(wid, worlds_html)
