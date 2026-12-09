@@ -312,7 +312,7 @@ class RC2FeatureController:
         self.signal_loss_seq = 0
         self.battery_override_pct = None
         self.battery_seq = 0
-        self.dial_trigger_mode = "flick"
+        self.dial_trigger_mode = "off"
         self.dial_bindings = dict(DEFAULT_DIAL_BINDINGS)
         self._prev_dial_buttons = [False, False, False, False]
         self._dial_pressed_at = [None, None, None, None]

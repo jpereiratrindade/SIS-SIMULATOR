@@ -255,7 +255,7 @@ func _draw() -> void:
 	_text(Vector2(w / 2 - 254, h - 81), message, 13, GREEN if armed and not rth_active and not flight_pause else AMBER, 508)
 
 	if details:
-		var trig_mode := str(data.get("dial_trigger_mode", "flick"))
+		var trig_mode := str(data.get("dial_trigger_mode", "off"))
 		var box_h := 338.0 if trig_mode != "off" else 304.0
 		_panel(Rect2(w - 260, 96, 244, box_h))
 		_text(Vector2(w - 244, 120), "ENTRADA RC 2  /  " + str(data.get("stick_mode", "mode2")).to_upper(), 12, CYAN)

@@ -356,7 +356,7 @@ class RC2FullFeaturesTests(unittest.TestCase):
                     "dial_r_pos": "take_photo",
                 },
             )
-            self.assertEqual(features.dial_trigger_mode, "flick")
+            self.assertEqual(features.dial_trigger_mode, "off")
             state = bridge.BridgeState(
                 engine=engine,
                 cal=cal,
@@ -447,26 +447,33 @@ class RC2FullFeaturesTests(unittest.TestCase):
         ctrl = rc2_features.RC2FeatureController()
         neutral_axes = {"roll": 0.0, "pitch": 0.0, "throttle": -1.0, "yaw": 0.0}
 
-        # 1) Flick mode (default): quick flick (< 0.45s) on BTN 3 (Dial R+) shoots photo on release
+        # 1) Default "off" mode keeps dials purely for gimbal/zoom (ignores dial extremes)
+        self.assertEqual(ctrl.dial_trigger_mode, "off")
+        ctrl.observe_sample(neutral_axes, [False, False, False, True], now=5.0)
+        ctrl.observe_sample(neutral_axes, [False, False, False, False], now=5.1)
+        self.assertEqual(ctrl.photo_count, 0)
+
+        # 2) Flick mode: quick flick (< 0.45s) on BTN 3 (Dial R+) shoots photo on release
+        ctrl.apply_control({"dial_trigger_mode": "flick"})
         ctrl.observe_sample(neutral_axes, [False, False, False, True], now=10.0)
         self.assertEqual(ctrl.photo_count, 0)
         ctrl.observe_sample(neutral_axes, [False, False, False, False], now=10.22)
         self.assertEqual(ctrl.photo_count, 1)
         self.assertEqual(ctrl.photo_seq, 1)
 
-        # 2) Long hold (>= 0.45s) while zooming must NOT trigger accidental photo
+        # 3) Long hold (>= 0.45s) while zooming must NOT trigger accidental photo
         ctrl.observe_sample(neutral_axes, [False, False, False, True], now=20.0)
         ctrl.observe_sample(neutral_axes, [False, False, False, False], now=20.60)
         self.assertEqual(ctrl.photo_count, 1)
 
-        # 3) Immediate mode fires right on press
+        # 4) Immediate mode fires right on press
         ctrl.apply_control({"dial_trigger_mode": "immediate"})
         ctrl.observe_sample(neutral_axes, [False, False, False, True], now=30.0)
         self.assertEqual(ctrl.photo_count, 2)
         ctrl.observe_sample(neutral_axes, [False, False, False, False], now=30.1)
         self.assertEqual(ctrl.photo_count, 2)
 
-        # 4) Off mode ignores dial extremes completely
+        # 5) Off mode ignores dial extremes completely again
         ctrl.apply_control({"dial_trigger_mode": "off"})
         ctrl.observe_sample(neutral_axes, [False, False, False, True], now=40.0)
         ctrl.observe_sample(neutral_axes, [False, False, False, False], now=40.1)
