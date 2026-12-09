@@ -107,7 +107,7 @@ class AcademyTest(unittest.TestCase):
         status, headers, health_raw = self.get_with_headers("/health")
         self.assertEqual(status, 200)
         health = json.loads(health_raw)
-        self.assertEqual(health["version"], "ACADEMY-EXP00-C")
+        self.assertEqual(health["version"], "ACADEMY-EXP00-D")
         self.assertTrue(health["flight_sync"])
         self.assertIn("default-src 'none'", headers.get("Content-Security-Policy", ""))
 
@@ -119,6 +119,7 @@ class AcademyTest(unittest.TestCase):
             ("/cohorts", "Nova turma"),
             ("/student", "Área do aluno"),
             ("/missions", "INSPECAO_FOTO"),
+            ("/game", "Arena Game 3D"),
             ("/assessments", "Registrar observação manual"),
             ("/reports", "Exportação e impressão local"),
             ("/reports.csv", "student_alias,course_title"),
@@ -262,7 +263,7 @@ class AcademyTest(unittest.TestCase):
 
     def test_flight_state_api_and_launch_mission(self):
         initial = json.loads(self.get("/api/flight-state"))
-        self.assertEqual(initial["version"], "ACADEMY-EXP00-C")
+        self.assertEqual(initial["version"], "ACADEMY-EXP00-D")
         self.assertEqual(initial["scenario"], "LIVRE")
         self.assertEqual(initial["operation_mode"], "local")
         seq0 = initial["command_seq"]
@@ -270,14 +271,37 @@ class AcademyTest(unittest.TestCase):
         self.post("set_mode", mode="demo", next="/")
         demo_state = json.loads(self.get("/api/flight-state"))
         self.assertEqual(demo_state["operation_mode"], "demo")
+        self.assertEqual(demo_state["operation_mode_label"], "DEMONSTRAÇÃO")
         self.assertEqual(demo_state["scenario"], "INSPECAO_FOTO")
         self.assertGreater(demo_state["command_seq"], seq0)
         seq1 = demo_state["command_seq"]
 
-        self.post("launch_mission", scenario="VENTO_RTH", module=3, student=1, next="/missions")
+        self.post("set_mode", mode="course", next="/")
+        course_state = json.loads(self.get("/api/flight-state"))
+        self.assertEqual(course_state["operation_mode"], "course")
+        self.assertEqual(course_state["operation_mode_label"], "CURSO")
+        self.assertEqual(course_state["course_title"], "Operação de drones")
+        self.assertEqual(course_state["student_alias"], "Piloto Demo 01")
+        self.assertGreater(course_state["command_seq"], seq1)
+
+        self.post("set_mode", mode="game", next="/game")
+        game_state = json.loads(self.get("/api/flight-state"))
+        self.assertEqual(game_state["operation_mode"], "game")
+        self.assertEqual(game_state["operation_mode_label"], "GAME")
+        self.assertEqual(game_state["game_time_limit_s"], 120)
+        self.assertGreater(game_state["command_seq"], course_state["command_seq"])
+
+        self.post("launch_mission", mode="game", scenario="FALHA_GNSS", next="/game")
+        game_gnss = json.loads(self.get("/api/flight-state"))
+        self.assertEqual(game_gnss["operation_mode"], "game")
+        self.assertEqual(game_gnss["scenario"], "FALHA_GNSS")
+        self.assertEqual(game_gnss["course_title"], "Arena Game SISTER")
+
+        self.post("launch_mission", mode="course", scenario="VENTO_RTH", module=3, student=1, next="/missions")
         launched = json.loads(self.get("/api/flight-state"))
+        self.assertEqual(launched["operation_mode"], "course")
         self.assertEqual(launched["scenario"], "VENTO_RTH")
-        self.assertGreater(launched["command_seq"], seq1)
+        self.assertGreater(launched["command_seq"], game_gnss["command_seq"])
         self.assertEqual(launched["student_alias"], "Piloto Demo 01")
         self.assertEqual(launched["course_title"], "Operação de drones")
         self.assertIn("RTH", launched["mission_title"])
@@ -290,5 +314,6 @@ class AcademyTest(unittest.TestCase):
         self.post("set_mode", mode="local", next="/")
         local_state = json.loads(self.get("/api/flight-state"))
         self.assertEqual(local_state["operation_mode"], "local")
+        self.assertEqual(local_state["operation_mode_label"], "LOCAL")
         self.assertEqual(local_state["scenario"], "LIVRE")
         self.assertGreater(local_state["command_seq"], launched["command_seq"])

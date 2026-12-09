@@ -8,7 +8,13 @@ from .missions import MISSIONS, MISSIONS_BY_CODE, SCENARIOS
 COURSE_LEVELS = ("Introdutório", "Operacional", "Avançado")
 COHORT_STATUSES = ("Planejada", "Ativa", "Concluída")
 ASSESSMENT_STATUSES = ("Aprovado (manual)", "Em revisão", "Pendente")
-OPERATION_MODES = ("demo", "local")
+OPERATION_MODES = ("demo", "course", "game", "local")
+MODE_LABELS = {
+    "demo": "DEMONSTRAÇÃO",
+    "course": "CURSO",
+    "game": "GAME",
+    "local": "LOCAL",
+}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(
@@ -183,6 +189,53 @@ def _activate_demo_mission(db):
     )
 
 
+def _activate_mode_preset(db, mode):
+    if mode == "demo":
+        if db.execute("SELECT COUNT(*) AS n FROM courses").fetchone()["n"] == 0:
+            _seed_demo(db)
+        _activate_demo_mission(db)
+    elif mode == "course":
+        mod = db.execute(
+            "SELECT m.title, m.scenario, m.objective, m.summary, c.title AS course_title "
+            "FROM modules m JOIN courses c ON c.id=m.course_id ORDER BY m.id LIMIT 1"
+        ).fetchone()
+        stu = db.execute("SELECT alias FROM students ORDER BY id LIMIT 1").fetchone()
+        stu_alias = stu["alias"] if stu else ""
+        if mod:
+            _set_flight_mission(
+                db,
+                mod["scenario"],
+                title=mod["title"],
+                goal=mod["objective"] or mod["summary"] or "",
+                course_title=mod["course_title"],
+                student_alias=stu_alias,
+            )
+        else:
+            _set_flight_mission(
+                db,
+                "LIVRE",
+                title="Modo Curso (sem módulos)",
+                goal="Cadastre um curso/módulo ou carregue demonstração para iniciar a trilha.",
+                student_alias=stu_alias,
+            )
+    elif mode == "game":
+        _set_flight_mission(
+            db,
+            "INSPECAO_FOTO",
+            title="Circuito 3D · 5 Checkpoints",
+            goal="Passe pelos 5 anéis luminosos 3D, capture fotos (+50 pts) e pouse no Home Pad!",
+            course_title="Arena Game SISTER",
+            student_alias="",
+        )
+    else:
+        _set_flight_mission(
+            db,
+            "LIVRE",
+            title="Voo livre (Modo Local)",
+            goal="Modo Local ativo — pratique livremente ou envie qualquer missão pelo Academy.",
+        )
+
+
 def _get_flight_state(db):
     mode = _get_mode(db)
     scenario = _get_setting(db, "active_scenario", "LIVRE")
@@ -195,9 +248,10 @@ def _get_flight_state(db):
         seq = 0
     return {
         "status": "ok",
-        "version": "ACADEMY-EXP00-C",
+        "version": "ACADEMY-EXP00-D",
         "operation_mode": mode,
-        "operation_mode_label": "DEMONSTRAÇÃO" if mode == "demo" else "LOCAL",
+        "operation_mode_label": MODE_LABELS.get(mode, "LOCAL"),
+        "game_time_limit_s": 120,
         "command_seq": seq,
         "scenario": scenario,
         "mission_title": _get_setting(db, "active_mission_title", default_mission["title"]) or default_mission["title"],
@@ -480,26 +534,16 @@ def apply(path, action, form):
         elif action == "seed_demo":
             _seed_demo(db)
             _set_mode(db, "demo")
-            _activate_demo_mission(db)
+            _activate_mode_preset(db, "demo")
         elif action == "set_mode":
             mode = (form.get("mode") or "").strip()
             _set_mode(db, mode)
-            if mode == "demo":
-                if db.execute("SELECT COUNT(*) AS n FROM courses").fetchone()["n"] == 0:
-                    _seed_demo(db)
-                _activate_demo_mission(db)
-            else:
-                _set_flight_mission(
-                    db,
-                    "LIVRE",
-                    title="Voo livre (Modo Local)",
-                    goal="Modo Local ativo — pratique livremente ou envie qualquer missão pelo Academy.",
-                )
+            _activate_mode_preset(db, mode)
         elif action == "reset_demo":
             _clear_all(db)
             _seed_demo(db)
             _set_mode(db, "demo")
-            _activate_demo_mission(db)
+            _activate_mode_preset(db, "demo")
         elif action == "clear_local":
             _clear_all(db)
             _set_mode(db, "local")
@@ -513,10 +557,13 @@ def apply(path, action, form):
             scenario = (form.get("scenario") or "").strip()
             if scenario not in SCENARIOS:
                 raise ValueError("Cenário inválido.")
+            req_mode = (form.get("mode") or "").strip()
+            if req_mode:
+                _set_mode(db, req_mode)
             mission = MISSIONS_BY_CODE[scenario]
             title = mission["title"]
             goal = mission["objectives"][0] if mission.get("objectives") else mission["summary"]
-            course_title = ""
+            course_title = "Arena Game SISTER" if req_mode == "game" else ""
             student_alias = ""
             raw_mod = str(form.get("module") or "").strip()
             if raw_mod:

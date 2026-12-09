@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import assets, store, views
 
 MONITOR = "http://127.0.0.1:8795/"
-_ALLOWED_NEXT = {"/", "/admin", "/courses", "/cohorts", "/student", "/missions", "/assessments", "/reports"}
+_ALLOWED_NEXT = {"/", "/admin", "/courses", "/cohorts", "/student", "/missions", "/game", "/assessments", "/reports"}
 _STUDENT_NEXT_RE = re.compile(r"^/student\?id=[1-9][0-9]*$")
 
 
@@ -69,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
                 "status": "ok",
                 "mode": "local-demo",
                 "operation_mode": fstate["operation_mode"],
-                "version": "ACADEMY-EXP00-C",
+                "version": "ACADEMY-EXP00-D",
                 "flight_sync": True,
                 "active_scenario": fstate["scenario"],
                 "command_seq": fstate["command_seq"],
@@ -172,6 +172,19 @@ class Handler(BaseHTTPRequestHandler):
                 body,
                 MONITOR,
                 top_actions=f'<a class="btn primary" href="{MONITOR}" target="_blank" rel="noopener noreferrer">Abrir Monitor RC 2 ↗</a>',
+                **layout_ctx,
+            )
+            return self.send(200, html_out)
+
+        if path == "/game":
+            body = views.render_game(data, self.server.token, MONITOR)
+            html_out = views.render_layout(
+                "game",
+                "Arena Game 3D",
+                "Desafios cronometrados com checkpoints 3D, pontuação e medalhas no Flight Lab",
+                body,
+                MONITOR,
+                top_actions='<a class="btn" href="/missions">Laboratório de missões</a>',
                 **layout_ctx,
             )
             return self.send(200, html_out)
@@ -279,7 +292,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     with make_server(args.db, args.port, initial_mode=args.mode) as httpd:
         active_mode = store.get_operation_mode(args.db)
-        print(f"Academy EXP00-C [modo: {active_mode}]: http://127.0.0.1:{httpd.server_port}", flush=True)
+        print(f"Academy EXP00-D [modo: {active_mode}]: http://127.0.0.1:{httpd.server_port}", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

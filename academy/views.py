@@ -62,6 +62,21 @@ def progress_bar(pct):
     )
 
 
+_MODES_UI = (
+    ("demo", "Demonstração", "warn", "demo-active"),
+    ("course", "Curso", "accent", "course-active"),
+    ("game", "Game", "ok", "game-active"),
+    ("local", "Local", "", "local-active"),
+)
+
+
+def _mode_meta(op_mode):
+    for key, label, pill_cls, active_cls in _MODES_UI:
+        if key == op_mode:
+            return label, pill_cls, active_cls
+    return "Local", "", "local-active"
+
+
 def render_layout(
     active,
     page_title,
@@ -81,6 +96,7 @@ def render_layout(
         ("cohorts", "/cohorts", "Turmas", "cohorts"),
         ("student", "/student", "Alunos", "students"),
         ("missions", "/missions", "Missões", "missions"),
+        ("game", "/game", "Game", "game"),
         ("assessments", "/assessments", "Avaliações", "assessments"),
         ("reports", "/reports", "Relatórios", "reports"),
         ("admin", "/admin", "Administração", "admin"),
@@ -97,23 +113,28 @@ def render_layout(
         f'{assets.icon("missions")}<span>Monitor RC 2 ↗</span></a>'
     )
     flash = f'<div class="flash-ok">{esc(status_msg)}</div>' if status_msg else ""
-    mode_label = "Demonstração" if operation_mode == "demo" else "Local"
-    mode_pill_cls = "accent" if operation_mode == "demo" else "warn"
+    mode_label, mode_pill_cls, _ = _mode_meta(operation_mode)
     mode_box = ""
     if token:
-        demo_cls = "mode-btn active" if operation_mode == "demo" else "mode-btn"
-        local_cls = "mode-btn active" if operation_mode == "local" else "mode-btn"
+        mode_forms = "".join(
+            form_box(
+                token,
+                "set_mode",
+                hidden("mode", m_key),
+                m_label,
+                next_path=current_path,
+                btn_class=f"mode-btn {m_act}" if operation_mode == m_key else "mode-btn",
+            )
+            for m_key, m_label, _, m_act in _MODES_UI
+        )
         mode_box = (
             '<div class="mode-box">'
             '<div class="mode-head">'
             "<span>Modo de operação</span>"
-            f'<span class="pill {mode_pill_cls}">{esc(mode_label)}</span>'
+            f'<span class="pill {esc(mode_pill_cls)}">{esc(mode_label)}</span>'
             "</div>"
-            '<div class="mode-toggle">'
-            + form_box(token, "set_mode", hidden("mode", "demo"), "Demonstração", next_path=current_path, btn_class=demo_cls)
-            + form_box(token, "set_mode", hidden("mode", "local"), "Local", next_path=current_path, btn_class=local_cls)
-            + "</div>"
-            f'<p class="mode-help">Cenário Flight Lab: <code>{esc(active_scenario)}</code>. Em Demonstração, dados fictícios e missão inicial ficam prontos para testar.</p>'
+            f'<div class="mode-toggle">{mode_forms}</div>'
+            f'<p class="mode-help">Cenário Flight Lab: <code>{esc(active_scenario)}</code>. Demonstração, Curso, Game (anéis 3D) e Local sincronizam ao vivo.</p>'
             "</div>"
         )
 
@@ -141,7 +162,7 @@ def render_layout(
         "</nav>"
         f"{mode_box}"
         '<div class="sidebar-foot">'
-        "<strong>ACADEMY-EXP00-C</strong>"
+        "<strong>ACADEMY-EXP00-D</strong>"
         "Sincronização local ao vivo com Flight Lab (<code>127.0.0.1:8796/api/flight-state</code>), sem SIS-IDENTITY."
         "</div>"
         "</aside>"
@@ -293,19 +314,31 @@ def render_dashboard(data, token, monitor_url):
 def render_admin(data, token):
     courses, students, cohorts = data["courses"], data["students"], data["cohorts"]
     op_mode = data.get("mode", "local")
-    mode_label = "Demonstração" if op_mode == "demo" else "Local"
-    mode_pill_cls = "accent" if op_mode == "demo" else "warn"
+    mode_label, mode_pill_cls, _ = _mode_meta(op_mode)
 
+    mode_buttons = "".join(
+        form_box(
+            token,
+            "set_mode",
+            hidden("mode", m_key),
+            m_label,
+            next_path="/admin",
+            btn_class="btn primary" if op_mode == m_key else "btn",
+        )
+        for m_key, m_label, _, _ in _MODES_UI
+    )
     mode_card = (
         '<section class="card">'
         '<div class="card-head">'
         "<h2>Modo de operação e ambiente de testes</h2>"
-        f'<span class="pill {mode_pill_cls}">Ativo: {esc(mode_label)}</span>'
+        f'<span class="pill {esc(mode_pill_cls)}">Ativo: {esc(mode_label)}</span>'
         "</div>"
-        '<p class="muted"><strong>Demonstração:</strong> mantém cursos, turmas, módulos, alunos e avaliações fictícias prontos para testar todas as telas e ativa o cenário demonstrativo no Flight Lab. '
-        '<strong>Local:</strong> ambiente limpo para cadastrar seus próprios registros experimentais no banco SQLite.</p>'
+        '<p class="muted"><strong>Demonstração:</strong> popula dados fictícios e abre inspeção guiada no Flight Lab. '
+        '<strong>Curso:</strong> vincula a trilha curricular e módulos ao simulador. '
+        '<strong>Game:</strong> ativa 5 anéis 3D, cronômetro, pontuação e medalhas. '
+        '<strong>Local:</strong> ambiente livre para cadastros próprios no SQLite.</p>'
+        f'<div class="action-row" style="margin-bottom:10px">{mode_buttons}</div>'
         '<div class="action-row">'
-        + form_box(token, "set_mode", hidden("mode", "demo"), "Ativar modo Demonstração", next_path="/admin", btn_class="btn primary")
         + form_box(token, "reset_demo", "", "Restaurar dados de demonstração", next_path="/admin", btn_class="btn warn")
         + form_box(token, "clear_local", "", "Zerar banco e usar Modo Local", next_path="/admin", btn_class="btn danger")
         + "</div></section>"
@@ -648,7 +681,7 @@ def render_student(data, token, selected_id, monitor_url):
                 + form_box(
                     token,
                     "launch_mission",
-                    hidden("scenario", m["scenario"]) + hidden("module", m["id"]) + hidden("student", selected_id),
+                    hidden("mode", "course") + hidden("scenario", m["scenario"]) + hidden("module", m["id"]) + hidden("student", selected_id),
                     "Iniciar no Flight Lab",
                     next_path=f"/student?id={selected_id}",
                     btn_class="btn",
@@ -710,6 +743,79 @@ def render_missions(data, token, monitor_url):
     )
 
     return launch_box + f'<div class="grid-2">{"".join(cards)}</div>'
+
+
+def render_game(data, token, monitor_url):
+    fstate = data.get("flight_state", {})
+    op_mode = data.get("mode", "local")
+    active_scen = fstate.get("scenario", "LIVRE")
+
+    rules_card = (
+        '<section class="card">'
+        '<div class="card-head"><h2>Regras da Arena Game 3D</h2>'
+        f'<span class="pill {"ok" if op_mode == "game" else "warn"}">'
+        f'{"MODO GAME ATIVO NO FLIGHT LAB" if op_mode == "game" else "Clique em Jogar para ativar o Modo Game"}'
+        "</span></div>"
+        '<p class="muted">Ao iniciar qualquer circuito abaixo, o Flight Lab exibe <strong>5 anéis luminosos 3D</strong> no campo experimental, ativa o cronômetro de <strong>120 segundos</strong> e calcula sua pontuação ao vivo.</p>'
+        '<div class="kpi-grid">'
+        '<article class="kpi-card"><span class="kpi-value">+150</span><span class="kpi-label">Por checkpoint 3D</span></article>'
+        '<article class="kpi-card"><span class="kpi-value">+50</span><span class="kpi-label">Por foto aérea (até 4)</span></article>'
+        '<article class="kpi-card"><span class="kpi-value">+250</span><span class="kpi-label">Pouso no alvo (&lt;1.8m)</span></article>'
+        '<article class="kpi-card"><span class="kpi-value">-150</span><span class="kpi-label">Penalidade por colisão</span></article>'
+        "</div>"
+        '<p class="muted" style="margin:0"><strong>Medalhas:</strong> Ouro &ge; 1000 pts · Prata &ge; 700 pts · Bronze &ge; 400 pts (mais +2 pts por segundo restante no cronômetro).</p>'
+        "</section>"
+    )
+
+    circuits = [
+        (
+            "INSPECAO_FOTO",
+            "Circuito Slalom & Torre (Brisa 4 m/s)",
+            "ok",
+            "Padrão",
+            "Traçado completo pelos 5 anéis ao redor da Torre de 14 m. Ideal para bater recorde de tempo + 4 fotos.",
+        ),
+        (
+            "VENTO_RTH",
+            "Desafio Vento Forte (12 m/s + rajadas)",
+            "warn",
+            "Difícil",
+            "Cruze os 5 checkpoints compensando deriva lateral intensa e execute RTH/pouso de precisão.",
+        ),
+        (
+            "FALHA_GNSS",
+            "Sobrevivência ATTI (8 m/s sem GNSS)",
+            "err",
+            "Extremo",
+            "Sem retenção de posição nem RTH: domine a inércia para atravessar os anéis e pousar no Home Pad.",
+        ),
+    ]
+
+    cards = []
+    for code, title, badge_cls, diff, desc in circuits:
+        is_live = op_mode == "game" and active_scen == code
+        cards.append(
+            '<article class="card">'
+            f'<div class="card-head"><h2>{esc(title)}</h2>'
+            f'<span class="pill {badge_cls}">{esc(diff)}</span></div>'
+            f'<p class="muted">{esc(desc)}</p>'
+            f'<p class="muted" style="font-size:0.8rem">Cenário base: <code>{esc(code)}</code>'
+            + (' · <span class="pill ok">Ativo agora</span>' if is_live else "")
+            + "</p>"
+            '<div class="action-row">'
+            + form_box(
+                token,
+                "launch_mission",
+                hidden("mode", "game") + hidden("scenario", code),
+                "Jogar no Flight Lab",
+                next_path="/game",
+                btn_class="btn primary",
+            )
+            + f'<a class="btn" href="{esc(monitor_url)}" target="_blank" rel="noopener noreferrer">Monitor RC 2 ↗</a>'
+            + "</div></article>"
+        )
+
+    return rules_card + f'<div class="grid-3">{"".join(cards)}</div>'
 
 
 def render_assessments(data, token):
