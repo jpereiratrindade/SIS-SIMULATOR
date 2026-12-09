@@ -5,6 +5,7 @@ const ProHUD = preload("res://pro_hud.gd")
 const OpsSystems = preload("res://ops_systems.gd")
 const TouchControls = preload("res://touch_controls.gd")
 const AcademySync = preload("res://academy_sync.gd")
+const GameMode = preload("res://game_mode.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -22,6 +23,7 @@ var touch_ui := TouchControls.new()
 var visuals := VisualWorld.new()
 var ops: OpsSystems = OpsSystems.new()
 var academy: AcademySync = AcademySync.new()
+var game: GameMode = GameMode.new()
 
 var last_view := -1
 var orbit_angle := 0.0
@@ -75,6 +77,7 @@ var _last_academy_seq := -1
 func _ready() -> void:
 	add_child(rc)
 	add_child(academy)
+	add_child(game)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -151,6 +154,34 @@ func _smoke_test() -> void:
 		push_error("FLIGHT_ACADEMY_SYNC_FAILED")
 		get_tree().quit(5)
 		return
+	_apply_academy_state({
+		"operation_mode": "game",
+		"operation_mode_label": "GAME",
+		"scenario": "INSPECAO_FOTO",
+		"mission_title": "Circuito 3D",
+		"mission_goal": "Teste Game",
+		"game_time_limit_s": 120,
+	}, true)
+	if not game.active:
+		push_error("FLIGHT_GAME_MODE_ACTIVE_FAILED")
+		get_tree().quit(6)
+		return
+	var cp_ev := game.step(0.1, Vector3(0.0, 5.0, -12.0), true)
+	if game.next_cp != 1 or game.score != 150 or str(cp_ev.get("event", "")) != "CHECKPOINT":
+		push_error("FLIGHT_GAME_MODE_CP_FAILED")
+		get_tree().quit(7)
+		return
+	_apply_academy_state({
+		"operation_mode": "course",
+		"operation_mode_label": "CURSO",
+		"scenario": "VENTO_RTH",
+		"mission_title": "Vento forte",
+		"mission_goal": "Teste Curso",
+	}, true)
+	if game.active or academy_mode != "course":
+		push_error("FLIGHT_COURSE_MODE_FAILED")
+		get_tree().quit(8)
+		return
 	_apply_scenario("LIVRE")
 	for i in range(4):
 		view = i
@@ -162,6 +193,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_RC2_FULL_READY")
 	print("FLIGHT_OPS_CHALLENGES_READY")
 	print("FLIGHT_ACADEMY_SYNC_READY")
+	print("FLIGHT_GAME_MODE_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -312,7 +344,11 @@ func _capture_photo(dry_run: bool = false) -> void:
 	photo_count += 1
 	photo_flash = 1.0
 	ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.012)
-	_toast("FOTO #%d CAPTURADA" % photo_count)
+	var g_bonus := game.on_photo() if game.active else 0
+	if g_bonus > 0:
+		_toast("FOTO #%d (+%d PTS GAME!)" % [photo_count, g_bonus])
+	else:
+		_toast("FOTO #%d CAPTURADA" % photo_count)
 	if dry_run or DisplayServer.get_name() == "headless":
 		return
 	var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR")
@@ -372,6 +408,8 @@ func _reset_drone() -> void:
 	heading = 0.0
 	last_view = -1
 	ops.reset_session()
+	if game.active:
+		game.reset_run()
 	_toast("DRONE REINICIADO NO HOME PAD")
 
 func _apply_scenario(scen_name: String) -> void:
@@ -589,6 +627,7 @@ func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void
 	academy_mission_title = str(st.get("mission_title", ""))
 	academy_course = str(st.get("course_title", ""))
 	academy_student = str(st.get("student_alias", ""))
+	game.set_active(academy_mode == "game", float(st.get("game_time_limit_s", 120.0)))
 	if trigger_scenario:
 		var scen: String = str(st.get("scenario", ""))
 		if scen in OpsSystems.SCENARIO_ORDER:
@@ -801,12 +840,23 @@ func _physics_process(dt: float) -> void:
 	var prox := ops.sample_proximity(drone.position, heading)
 	if bool(prox.get("collided", false)) and (armed or airborne):
 		ops.collisions += 1
+		if game.active:
+			game.on_collision()
 		armed = false
 		rth_active = false
 		rth_phase = "IDLE"
 		flight_pause = false
 		velocity = Vector3(0.0, -1.5, 0.0)
 		_toast("COLISÃO COM %s! (R p/ reiniciar)" % str(prox.get("collision_name", "OBSTÁCULO")))
+
+	if game.active:
+		var gev := game.step(dt, drone.position, airborne)
+		var g_event: String = str(gev.get("event", ""))
+		if g_event == "CHECKPOINT":
+			var suffix := "POUSE NO HOME PAD!" if bool(gev.get("all_done", false)) else "SIGA PARA O PRÓXIMO ANEL"
+			_toast("CHECKPOINT %d/%d (+150 PTS) • %s" % [int(gev.get("cp", 0)), int(gev.get("total", 5)), suffix])
+		elif g_event == "TIMEOUT":
+			_toast("TEMPO ESGOTADO! MEDALHA %s • %d PTS" % [game.medal, game.score])
 
 	last_input = raw_sticks if armed else Vector4.ZERO
 	var a := Vector4(_dead(last_input.x), _dead(last_input.y), _dead(last_input.z), _dead(last_input.w))
@@ -867,6 +917,14 @@ func _physics_process(dt: float) -> void:
 
 	if was_airborne and not airborne:
 		var summary := ops.build_debrief(dist_home, absf(prev_vel_y))
+		if game.active:
+			var g_summary := game.on_landing(dist_home, absf(prev_vel_y))
+			if not g_summary.is_empty():
+				summary = g_summary
+				ops.debrief_text = g_summary
+		elif academy_mode == "course":
+			summary = "CURSO • %s • Fotos: %d" % [summary, photo_count]
+			ops.debrief_text = summary
 		_toast(summary)
 		if ops.critical_autoland:
 			armed = false
@@ -950,6 +1008,7 @@ func _physics_process(dt: float) -> void:
 		"academy_mission_title": academy_mission_title,
 		"academy_course": academy_course,
 		"academy_student": academy_student,
+		"game": game.get_snapshot(drone.position, home_pos),
 	}
 	hud.update_display(snap)
 	touch_ui.update_state(snap)

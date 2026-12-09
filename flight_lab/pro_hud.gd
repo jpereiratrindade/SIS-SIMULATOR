@@ -58,6 +58,15 @@ func _format_rec(seconds: float) -> String:
 	var total := maxi(0, int(seconds))
 	return "%02d:%02d" % [int(total / 60), total % 60]
 
+func _academy_color(ac_mode: String) -> Color:
+	if ac_mode == "demo":
+		return AMBER
+	if ac_mode == "course":
+		return CYAN
+	if ac_mode == "game":
+		return GREEN
+	return MUTED
+
 func _draw_radar(origin: Vector2, radius: float) -> void:
 	_panel(Rect2(origin.x - radius - 10.0, origin.y - radius - 10.0, radius * 2.0 + 20.0, radius * 2.0 + 28.0))
 	draw_circle(origin, radius, Color("10202b"))
@@ -65,6 +74,15 @@ func _draw_radar(origin: Vector2, radius: float) -> void:
 	draw_arc(origin, radius * 0.5, 0, TAU, 36, Color("243947"), 1.0, true)
 	# Home marker in center
 	_text(origin + Vector2(-4, 4), "H", 11, AMBER)
+	# Next checkpoint target dot in Game mode
+	var g_info: Dictionary = data.get("game", {})
+	if bool(g_info.get("active", false)) and int(g_info.get("next_cp", 0)) < int(g_info.get("total_cp", 5)):
+		var cp_rel: Vector2 = g_info.get("next_cp_rel", Vector2.ZERO)
+		var cp_scaled := Vector2(cp_rel.x, cp_rel.y) / 100.0 * (radius - 6.0)
+		if cp_scaled.length() > radius - 6.0:
+			cp_scaled = cp_scaled.normalized() * (radius - 6.0)
+		draw_circle(origin + cp_scaled, 4.5, AMBER)
+		draw_arc(origin + cp_scaled, 7.0, 0, TAU, 16, AMBER, 1.2, true)
 	# Relative drone position (scale: 120m -> radius)
 	var rel: Vector2 = data.get("drone_rel", Vector2.ZERO)
 	var scaled := Vector2(rel.x, rel.y) / 100.0 * (radius - 6.0)
@@ -136,7 +154,7 @@ func _draw() -> void:
 	_panel(Rect2(16, 16, w - 32, 66))
 	_text(Vector2(32, 42), "SIS / SIMULATOR", 21)
 	if ac_online:
-		var ac_col := AMBER if ac_mode == "demo" else GREEN
+		var ac_col := _academy_color(ac_mode)
 		_text(Vector2(32, 64), "FLIGHT LAB  •  %s  •  ACADEMY: %s" % [scen_str, ac_label], 11, ac_col, 210)
 	else:
 		_text(Vector2(32, 64), "FLIGHT LAB  •  %s" % scen_str, 11, CYAN)
@@ -180,7 +198,7 @@ func _draw() -> void:
 	# Mission goal strip under telemetry card
 	var goal := str(data.get("mission_goal", ""))
 	if ac_online:
-		var card_col := AMBER if ac_mode == "demo" else GREEN
+		var card_col := _academy_color(ac_mode)
 		var header_meta := "ACADEMY · MODO %s" % ac_label
 		var ac_course := str(data.get("academy_course", ""))
 		var ac_student := str(data.get("academy_student", ""))
@@ -254,14 +272,32 @@ func _draw() -> void:
 		warn_msg = "ALERTA DE VENTO FORTE (%.1f m/s) • RESERVA RTH %.0f%%" % [float(data.get("wind_speed_ms", 0.0)), float(data.get("rth_reserve_pct", 18.0))]
 		warn_col = AMBER
 
-	if not warn_msg.is_empty():
-		_panel(Rect2(w / 2 - 280, 144, 560, 30), warn_col)
-		_text(Vector2(w / 2 - 266, 164), warn_msg, 12, warn_col, 532)
+	var g_hud: Dictionary = data.get("game", {})
+	var game_active := bool(g_hud.get("active", false))
+	if game_active:
+		var g_fin := bool(g_hud.get("finished", false))
+		var g_col := AMBER if g_fin else GREEN
+		var g_text := ""
+		if g_fin:
+			g_text = "GAME FINALIZADO  •  MEDALHA %s  •  %d PTS (R p/ jogar novamente)" % [str(g_hud.get("medal", "CONCLUÍDO")), int(g_hud.get("score", 0))]
+		else:
+			var n_cp := int(g_hud.get("next_cp", 0))
+			var tot_cp := int(g_hud.get("total_cp", 5))
+			var cp_label := "VOLTE AO HOME PAD!" if n_cp >= tot_cp else "CP %d/%d (%.0fm)" % [n_cp, tot_cp, float(g_hud.get("next_cp_dist", 0.0))]
+			g_text = "GAME  •  SCORE %d  •  %s  •  %s" % [int(g_hud.get("score", 0)), cp_label, _format_rec(float(g_hud.get("time_left_s", 120.0)))]
+		_panel(Rect2(w / 2 - 225, 140, 450, 32), g_col)
+		_text(Vector2(w / 2 - 210, 161), g_text, 12, g_col, 420)
 
+	var alert_y := 178.0 if game_active else 144.0
+	if not warn_msg.is_empty():
+		_panel(Rect2(w / 2 - 280, alert_y, 560, 30), warn_col)
+		_text(Vector2(w / 2 - 266, alert_y + 20.0), warn_msg, 12, warn_col, 532)
+
+	var toast_y := 214.0 if game_active else 180.0
 	var toast := str(data.get("toast", ""))
 	if not toast.is_empty():
-		_panel(Rect2(w / 2 - 195, 180, 390, 30), CYAN)
-		_text(Vector2(w / 2 - 180, 200), toast, 12, CYAN, 360)
+		_panel(Rect2(w / 2 - 195, toast_y, 390, 30), CYAN)
+		_text(Vector2(w / 2 - 180, toast_y + 20.0), toast, 12, CYAN, 360)
 
 	var message := "CONTROLE ATIVO" if armed else ("HOLD • centralize e rearme" if airborne else "ESPAÇO ou CSC • armar com sticks neutros")
 	if rth_active:
