@@ -48,6 +48,7 @@ func _build_ui() -> void:
 	_right_box.add_child(_make_btn("record", "FILMAR (V)", "toggle_record", 118.0, 34.0))
 	_right_box.add_child(_make_btn("interval", "INT: ÚNICA", "toggle_photo_interval", 118.0, 28.0))
 	_right_box.add_child(_make_btn("gimbal", "GIMBAL 0/-90", "gimbal_recenter_90", 118.0, 28.0))
+	_right_box.add_child(_make_btn("sound", "SOM: ON", "toggle_sound", 118.0, 28.0))
 
 	_bottom_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bottom_box.add_theme_constant_override("separation", 6)
@@ -68,7 +69,7 @@ func _layout() -> void:
 		visible = false
 		return
 	visible = true
-	_right_box.position = Vector2(w - 134.0, h - 224.0)
+	_right_box.position = Vector2(w - 134.0, h - 258.0)
 	_bottom_box.position = Vector2(162.0, h - 144.0)
 
 func update_state(snap: Dictionary) -> void:
@@ -111,3 +112,8 @@ func update_state(snap: Dictionary) -> void:
 	var b_apas: Button = _buttons["apas"]
 	b_apas.text = "APAS: ON" if apas else "APAS: OFF"
 	_style_btn(b_apas, Color("142430") if apas else Color("3d1b20"), Color("70e0aa") if apas else Color("ff8181"), Color("ffffff"))
+
+	var muted := bool(snap.get("sound_muted", false))
+	var b_sound: Button = _buttons["sound"]
+	b_sound.text = "SOM: OFF" if muted else "SOM: ON"
+	_style_btn(b_sound, Color("3d1b20") if muted else Color("142430"), Color("ff8181") if muted else Color("70e0aa"), Color("ffffff"))

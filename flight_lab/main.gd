@@ -6,6 +6,7 @@ const OpsSystems = preload("res://ops_systems.gd")
 const TouchControls = preload("res://touch_controls.gd")
 const AcademySync = preload("res://academy_sync.gd")
 const GameMode = preload("res://game_mode.gd")
+const SoundFX = preload("res://sound_fx.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -24,6 +25,7 @@ var visuals := VisualWorld.new()
 var ops: OpsSystems = OpsSystems.new()
 var academy: AcademySync = AcademySync.new()
 var game: GameMode = GameMode.new()
+var sfx: SoundFX = SoundFX.new()
 
 var last_view := -1
 var orbit_angle := 0.0
@@ -73,11 +75,15 @@ var academy_mission_title := ""
 var academy_course := ""
 var academy_student := ""
 var _last_academy_seq := -1
+var _last_copilot_seq := -1
+var copilot_callout := ""
+var copilot_callout_timer := 0.0
 
 func _ready() -> void:
 	add_child(rc)
 	add_child(academy)
 	add_child(game)
+	add_child(sfx)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -182,6 +188,18 @@ func _smoke_test() -> void:
 		push_error("FLIGHT_COURSE_MODE_FAILED")
 		get_tree().quit(8)
 		return
+	_apply_copilot_cmd({"kind": "callout", "message": "Suba para 18m"})
+	_apply_copilot_cmd({"kind": "wind", "value": 3})
+	if copilot_callout != "Suba para 18m" or ops.wind_level != 3:
+		push_error("FLIGHT_COPILOT_FAILED")
+		get_tree().quit(9)
+		return
+	var m1 := sfx.toggle_mute()
+	var m2 := sfx.toggle_mute()
+	if not m1 or m2:
+		push_error("FLIGHT_AUDIO_FAILED")
+		get_tree().quit(10)
+		return
 	_apply_scenario("LIVRE")
 	for i in range(4):
 		view = i
@@ -194,6 +212,8 @@ func _smoke_test() -> void:
 	print("FLIGHT_OPS_CHALLENGES_READY")
 	print("FLIGHT_ACADEMY_SYNC_READY")
 	print("FLIGHT_GAME_MODE_READY")
+	print("FLIGHT_COPILOT_READY")
+	print("FLIGHT_AUDIO_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -271,12 +291,14 @@ func _toggle_arm() -> void:
 			rth_active = false
 			rth_phase = "IDLE"
 			flight_pause = false
+			sfx.play_event("disarm")
 			_toast("MOTORES DESARMADOS")
 		else:
 			_toast("POUSE ANTES DE DESARMAR")
 	elif (source == "TECLADO" or rc.fresh()) and _input_axes().length() < 0.12:
 		armed = true
 		flight_pause = false
+		sfx.play_event("arm")
 		_toast("MOTORES ARMADOS")
 
 func _handle_csc_toggle() -> void:
@@ -344,6 +366,7 @@ func _capture_photo(dry_run: bool = false) -> void:
 	photo_count += 1
 	photo_flash = 1.0
 	ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.012)
+	sfx.play_event("photo")
 	var g_bonus := game.on_photo() if game.active else 0
 	if g_bonus > 0:
 		_toast("FOTO #%d (+%d PTS GAME!)" % [photo_count, g_bonus])
@@ -378,10 +401,12 @@ func _toggle_record(dry_run: bool = false) -> void:
 	recording = not recording
 	if recording:
 		record_elapsed = 0.0
+		sfx.play_event("rec_start")
 		_toast("GRAVAÇÃO INICIADA (REC)")
 	else:
 		ops.clips_count += 1
 		ops.total_rec_s += record_elapsed
+		sfx.play_event("rec_stop")
 		_toast("FILMAGEM SALVA (%.1fs)" % record_elapsed)
 		if not dry_run and DisplayServer.get_name() != "headless":
 			var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR")
@@ -473,6 +498,8 @@ func _execute_action(action: String, dry_run: bool = false) -> void:
 		"zoom_reset":
 			zoom_factor = 1.0
 			_toast("ZOOM 1.0x")
+		"toggle_sound":
+			_toast("SOM MUDO" if sfx.toggle_mute() else "SOM ATIVADO")
 
 func _sync_bridge_rc2() -> void:
 	if not rc.bridge_online or rc.rc2.is_empty():
@@ -637,6 +664,40 @@ func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void
 				ops.mission_goal = goal_txt
 			_toast("ACADEMY [%s] • %s" % [academy_mode_label, academy_mission_title])
 
+func _apply_copilot_cmd(cmd: Dictionary) -> void:
+	var kind: String = str(cmd.get("kind", ""))
+	match kind:
+		"callout":
+			copilot_callout = str(cmd.get("message", ""))
+			copilot_callout_timer = 8.0
+			sfx.play_event("copilot_radio")
+			_toast("CO-PILOT: " + copilot_callout)
+		"wind":
+			ops.wind_level = clampi(int(cmd.get("value", 0)), 0, OpsSystems.WIND_SPEEDS.size() - 1)
+			sfx.play_event("copilot_radio")
+			_toast("CO-PILOT VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
+		"gnss":
+			ops.gnss_enabled = not ops.gnss_enabled
+			sfx.play_event("copilot_radio")
+			_toast("CO-PILOT: " + ("GNSS ATIVO" if ops.gnss_enabled else "FALHA GNSS — ATTI!"))
+		"signal_loss":
+			ops.signal_loss_timer = 6.0
+			sfx.play_event("copilot_radio")
+			_toast("CO-PILOT: PERDA DE SINAL O4!")
+		"battery":
+			ops.set_battery(float(cmd.get("value", 100.0)))
+			sfx.play_event("copilot_radio")
+			_toast("CO-PILOT BATERIA: %.0f%%" % ops.battery_pct)
+		"rth":
+			sfx.play_event("copilot_radio")
+			_execute_action("toggle_rth")
+		"pause":
+			sfx.play_event("copilot_radio")
+			_execute_action("flight_pause")
+		"reset_drone":
+			sfx.play_event("copilot_radio")
+			_reset_drone()
+
 func _sync_academy() -> void:
 	academy_online = academy.online
 	if not academy_online or academy.state.is_empty():
@@ -646,6 +707,11 @@ func _sync_academy() -> void:
 		_last_academy_seq = academy.command_seq
 		var should_apply := (not first_sync) or (str(academy.state.get("operation_mode", "")) == "demo") or (academy.command_seq > 0) or (str(academy.state.get("scenario", "LIVRE")) != "LIVRE")
 		_apply_academy_state(academy.state, should_apply)
+	if academy.copilot_seq != _last_copilot_seq:
+		var first_cp := (_last_copilot_seq == -1)
+		_last_copilot_seq = academy.copilot_seq
+		if not first_cp and academy.copilot_seq > 0:
+			_apply_copilot_cmd(academy.copilot_cmd)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
@@ -687,6 +753,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_X:
 			ops.signal_loss_timer = 6.0
 			_toast("SIMULAÇÃO: PERDA DE SINAL O4!")
+		KEY_L: _execute_action("toggle_sound")
 		KEY_R: _reset_drone()
 		KEY_ESCAPE: get_tree().quit()
 
@@ -747,6 +814,10 @@ func _physics_process(dt: float) -> void:
 		status_toast_timer = maxf(0.0, status_toast_timer - dt)
 		if status_toast_timer == 0.0:
 			status_toast = ""
+	if copilot_callout_timer > 0.0:
+		copilot_callout_timer = maxf(0.0, copilot_callout_timer - dt)
+		if copilot_callout_timer == 0.0:
+			copilot_callout = ""
 	photo_flash = maxf(0.0, photo_flash - dt * 3.5)
 	if recording:
 		record_elapsed += dt
@@ -840,6 +911,7 @@ func _physics_process(dt: float) -> void:
 	var prox := ops.sample_proximity(drone.position, heading)
 	if bool(prox.get("collided", false)) and (armed or airborne):
 		ops.collisions += 1
+		sfx.play_event("collision")
 		if game.active:
 			game.on_collision()
 		armed = false
@@ -853,9 +925,11 @@ func _physics_process(dt: float) -> void:
 		var gev := game.step(dt, drone.position, airborne)
 		var g_event: String = str(gev.get("event", ""))
 		if g_event == "CHECKPOINT":
+			sfx.play_event("checkpoint")
 			var suffix := "POUSE NO HOME PAD!" if bool(gev.get("all_done", false)) else "SIGA PARA O PRÓXIMO ANEL"
 			_toast("CHECKPOINT %d/%d (+150 PTS) • %s" % [int(gev.get("cp", 0)), int(gev.get("total", 5)), suffix])
 		elif g_event == "TIMEOUT":
+			sfx.play_event("medal")
 			_toast("TEMPO ESGOTADO! MEDALHA %s • %d PTS" % [game.medal, game.score])
 
 	last_input = raw_sticks if armed else Vector4.ZERO
@@ -922,6 +996,7 @@ func _physics_process(dt: float) -> void:
 			if not g_summary.is_empty():
 				summary = g_summary
 				ops.debrief_text = g_summary
+				sfx.play_event("medal")
 		elif academy_mode == "course":
 			summary = "CURSO • %s • Fotos: %d" % [summary, photo_count]
 			ops.debrief_text = summary
@@ -940,6 +1015,7 @@ func _physics_process(dt: float) -> void:
 	var views := ["EXTERNA", "FPV", "VLOS", "ORBITAL"]
 	var age := "—" if rc.last_fresh < 0 else "%d ms" % (Time.get_ticks_msec() - rc.last_fresh)
 	var max_obs_rth := ops.max_obstacle_height_along_path(drone.position, home_pos)
+	var g_snap: Dictionary = game.get_snapshot(drone.position, home_pos)
 	var snap := {
 		"scene": scene_name,
 		"source": source,
@@ -976,6 +1052,8 @@ func _physics_process(dt: float) -> void:
 		"clips_count": ops.clips_count,
 		"photo_flash": photo_flash,
 		"toast": status_toast,
+		"copilot_callout": copilot_callout,
+		"sound_muted": sfx.muted,
 		"stick_mode": stick_mode,
 		"dial_trigger_mode": dial_trigger_mode,
 		"c1_action": c1_action,
@@ -1008,8 +1086,48 @@ func _physics_process(dt: float) -> void:
 		"academy_mission_title": academy_mission_title,
 		"academy_course": academy_course,
 		"academy_student": academy_student,
-		"game": game.get_snapshot(drone.position, home_pos),
+		"game": g_snap,
 	}
+	sfx.update_flight(armed or airborne, airborne, velocity.length(), ops.wind_speed_ms, mode)
+	sfx.update_alerts(dt, rth_active, ops.smart_rth_countdown > 0.0, ops.critical_autoland or ops.signal_pct <= 0.5)
+	academy.send_telemetry(dt, {
+		"pos_x": drone.position.x,
+		"pos_z": drone.position.z,
+		"alt_m": drone.position.y - floor_y,
+		"home_x": home_pos.x,
+		"home_z": home_pos.z,
+		"speed_ms": velocity.length(),
+		"dist_home_m": dist_home,
+		"heading_deg": fposmod(rad_to_deg(-heading), 360.0),
+		"battery_pct": ops.battery_pct,
+		"voltage": ops.voltage,
+		"satellites": ops.satellites,
+		"signal_pct": ops.signal_pct,
+		"wind_level": ops.wind_level,
+		"wind_speed_ms": ops.wind_speed_ms,
+		"wind_dir_deg": ops.wind_dir_deg,
+		"gimbal_deg": gimbal_deg,
+		"zoom_factor": zoom_factor,
+		"photo_count": photo_count,
+		"clips_count": ops.clips_count,
+		"collisions": ops.collisions,
+		"armed": armed,
+		"airborne": airborne,
+		"gnss_enabled": ops.gnss_enabled,
+		"apas_enabled": ops.apas_enabled,
+		"apas_braking": apas_braking,
+		"recording": recording,
+		"rth_active": rth_active,
+		"flight_pause": flight_pause,
+		"critical_autoland": ops.critical_autoland,
+		"high_wind_warning": ops.high_wind_warning,
+		"mode": mode_names[mode],
+		"camera": views[view],
+		"scenario": ops.scenario,
+		"rth_phase": rth_phase,
+		"debrief": ops.debrief_text,
+		"game": g_snap,
+	})
 	hud.update_display(snap)
 	touch_ui.update_state(snap)
 

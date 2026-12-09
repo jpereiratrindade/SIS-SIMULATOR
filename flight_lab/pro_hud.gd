@@ -299,6 +299,12 @@ func _draw() -> void:
 		_panel(Rect2(w / 2 - 195, toast_y, 390, 30), CYAN)
 		_text(Vector2(w / 2 - 180, toast_y + 20.0), toast, 12, CYAN, 360)
 
+	var cp_msg := str(data.get("copilot_callout", ""))
+	if not cp_msg.is_empty():
+		var cp_y := 250.0 if game_active else 216.0
+		_panel(Rect2(w / 2 - 260, cp_y, 520, 32), CYAN)
+		_text(Vector2(w / 2 - 246, cp_y + 21.0), "CO-PILOT: " + cp_msg, 12, CYAN, 492)
+
 	var message := "CONTROLE ATIVO" if armed else ("HOLD • centralize e rearme" if airborne else "ESPAÇO ou CSC • armar com sticks neutros")
 	if rth_active:
 		message = "RTH (%s) • mova os sticks ou pressione H/P para retomar controle" % str(data.get("rth_phase", ""))
@@ -338,7 +344,7 @@ func _draw() -> void:
 	_panel(Rect2(16, h - 56, w - 32, 40))
 	_text(
 		Vector2(28, h - 31),
-		"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  I Int  N Desaf  B Vento  T GNSS  O APAS  X Sinal  R Reset  F1 Diag",
+		"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  I Int  N Desaf  B Vento  T GNSS  O APAS  X Sinal  L Som  R Reset  F1 Diag",
 		11,
 		INK,
 		w - 56
