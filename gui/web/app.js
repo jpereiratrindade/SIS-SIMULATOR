@@ -15,8 +15,11 @@
     ["toggle_hud", "Alternar Diagnóstico HUD"],
     ["flight_pause", "Flight Pause"],
     ["toggle_rth", "Ativar / Cancelar RTH"],
+    ["set_home", "Atualizar Ponto Home"],
     ["take_photo", "Tirar Foto (Shutter)"],
     ["toggle_record", "Gravar Vídeo (REC)"],
+    ["toggle_photo_interval", "Alternar Intervalo Foto"],
+    ["toggle_camera_mode", "Alternar Modo Foto/Vídeo"],
     ["cycle_mode", "Alternar Modo (C/N/S)"],
     ["zoom_reset", "Resetar Zoom (1.0x)"],
   ];
@@ -93,11 +96,20 @@
     inputRthAlt: document.getElementById("input-rth-alt"),
     btnPause: document.getElementById("btn-flight-pause"),
     btnRth: document.getElementById("btn-rth"),
+    btnSetHome: document.getElementById("btn-set-home"),
+    btnCamMode: document.getElementById("btn-cam-mode"),
+    selectPhotoInterval: document.getElementById("select-photo-interval"),
     btnFocus: document.getElementById("btn-focus"),
     btnShutter: document.getElementById("btn-shutter"),
     photoCount: document.getElementById("photo-count"),
     btnRecord: document.getElementById("btn-record"),
     recordLabel: document.getElementById("record-label"),
+    opsScenarioTag: document.getElementById("ops-scenario-tag"),
+    selectWindLevel: document.getElementById("select-wind-level"),
+    inputWindDir: document.getElementById("input-wind-dir"),
+    btnToggleGnss: document.getElementById("btn-toggle-gnss"),
+    btnToggleApas: document.getElementById("btn-toggle-apas"),
+    selectFailsafeAction: document.getElementById("select-failsafe-action"),
     selectC1: document.getElementById("select-c1-action"),
     selectC2: document.getElementById("select-c2-action"),
     calGrid: document.getElementById("cal-grid"),
@@ -311,6 +323,37 @@
         ? `REC ${formatTimer(rc2.record_elapsed_s)}`
         : "Gravar REC";
     }
+    if (el.btnCamMode) {
+      const isVid = rc2.camera_mode === "VIDEO";
+      el.btnCamMode.textContent = isVid ? "Modo: Vídeo" : "Modo: Foto";
+      el.btnCamMode.classList.toggle("accent", isVid);
+    }
+    syncSelect(el.selectPhotoInterval, String(rc2.photo_interval_s ?? 0));
+
+    if (el.opsScenarioTag) {
+      el.opsScenarioTag.textContent = `Cenário ativo: ${rc2.scenario || "LIVRE"}`;
+    }
+    document.querySelectorAll("[data-scenario]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.scenario === (rc2.scenario || "LIVRE"));
+    });
+    syncSelect(el.selectWindLevel, String(rc2.wind_level ?? 0));
+    if (el.inputWindDir && document.activeElement !== el.inputWindDir) {
+      el.inputWindDir.value = String(rc2.wind_dir_deg ?? 45);
+    }
+    if (el.btnToggleGnss) {
+      const gnssOn = rc2.gnss_enabled !== false;
+      el.btnToggleGnss.classList.toggle("ok", gnssOn);
+      el.btnToggleGnss.classList.toggle("active", gnssOn);
+      el.btnToggleGnss.classList.toggle("warn", !gnssOn);
+      el.btnToggleGnss.textContent = gnssOn ? "GNSS: ON" : "ATTI (Sem GNSS)";
+    }
+    if (el.btnToggleApas) {
+      const apasOn = rc2.apas_enabled !== false;
+      el.btnToggleApas.classList.toggle("ok", apasOn);
+      el.btnToggleApas.classList.toggle("active", apasOn);
+      el.btnToggleApas.textContent = apasOn ? "APAS: ON" : "APAS: OFF";
+    }
+    syncSelect(el.selectFailsafeAction, rc2.failsafe_action || "RTH");
 
     syncSelect(el.selectC1, rc2.c1_action);
     syncSelect(el.selectC2, rc2.c2_action);
@@ -588,14 +631,48 @@
 
     el.btnPause?.addEventListener("click", () => postJson("/api/rc2/control", { action: "flight_pause" }, el.rc2Feedback));
     el.btnRth?.addEventListener("click", () => postJson("/api/rc2/control", { action: "toggle_rth" }, el.rc2Feedback));
+    el.btnSetHome?.addEventListener("click", () => postJson("/api/rc2/control", { action: "set_home" }, el.rc2Feedback));
     el.inputRthAlt?.addEventListener("change", () => {
       const val = Math.max(5, Math.min(120, Number(el.inputRthAlt.value) || 20));
       postJson("/api/rc2/control", { rth_altitude_m: val, save_prefs: true }, el.rc2Feedback);
     });
 
+    el.btnCamMode?.addEventListener("click", () => postJson("/api/rc2/control", { action: "toggle_camera_mode" }, el.rc2Feedback));
+    el.selectPhotoInterval?.addEventListener("change", () =>
+      postJson("/api/rc2/control", { photo_interval_s: Number(el.selectPhotoInterval.value) || 0 }, el.rc2Feedback)
+    );
     el.btnFocus?.addEventListener("click", () => postJson("/api/rc2/control", { action: "toggle_focus" }, el.rc2Feedback));
     el.btnShutter?.addEventListener("click", () => postJson("/api/rc2/control", { action: "take_photo" }, el.rc2Feedback));
     el.btnRecord?.addEventListener("click", () => postJson("/api/rc2/control", { action: "toggle_record" }, el.rc2Feedback));
+
+    document.querySelectorAll("[data-scenario]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        postJson("/api/rc2/control", { scenario: btn.dataset.scenario }, el.rc2Feedback);
+      });
+    });
+    el.selectWindLevel?.addEventListener("change", () =>
+      postJson("/api/rc2/control", { wind_level: Number(el.selectWindLevel.value) || 0 }, el.rc2Feedback)
+    );
+    el.inputWindDir?.addEventListener("change", () =>
+      postJson("/api/rc2/control", { wind_dir_deg: Number(el.inputWindDir.value) || 0 }, el.rc2Feedback)
+    );
+    el.btnToggleGnss?.addEventListener("click", () => {
+      const cur = latestState?.rc2?.gnss_enabled !== false;
+      postJson("/api/rc2/control", { gnss_enabled: !cur }, el.rc2Feedback);
+    });
+    el.btnToggleApas?.addEventListener("click", () => {
+      const cur = latestState?.rc2?.apas_enabled !== false;
+      postJson("/api/rc2/control", { apas_enabled: !cur }, el.rc2Feedback);
+    });
+    el.selectFailsafeAction?.addEventListener("change", () =>
+      postJson("/api/rc2/control", { failsafe_action: el.selectFailsafeAction.value, save_prefs: true }, el.rc2Feedback)
+    );
+    document.getElementById("btn-inject-signal-loss")?.addEventListener("click", () =>
+      postJson("/api/rc2/control", { action: "inject_signal_loss" }, el.rc2Feedback)
+    );
+    document.getElementById("btn-low-battery")?.addEventListener("click", () =>
+      postJson("/api/rc2/control", { battery_override_pct: 24 }, el.rc2Feedback)
+    );
 
     document.getElementById("btn-gimbal-toggle")?.addEventListener("click", () =>
       postJson("/api/rc2/control", { action: "gimbal_recenter_90" }, el.rc2Feedback)
@@ -636,10 +713,10 @@
         "/api/rc2/control",
         {
           dial_bindings: {
-            dial_l_neg: "gimbal_recenter_90",
-            dial_l_pos: "cycle_camera",
-            dial_r_neg: "zoom_reset",
-            dial_r_pos: "take_photo",
+            dial_l_neg: "toggle_rth",
+            dial_l_pos: "take_photo",
+            dial_r_neg: "toggle_record",
+            dial_r_pos: "flight_pause",
           },
           save_prefs: true,
         },

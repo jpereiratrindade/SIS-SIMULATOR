@@ -189,6 +189,7 @@ def run_probe(engine, args):
     report = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "engine_root": str(engine.root),
+        "sim_mode": bool(getattr(args, "sim", False)),
         "adb": _check_adb_readonly() if args.adb_check else None,
         "findings": {},
         "generated_map": {"version": 1, "rules": []},
@@ -200,6 +201,11 @@ def run_probe(engine, args):
         sys.exit(str(exc))
 
     try:
+        if getattr(args, "sim", False):
+            print("Enviando modo simulador (06/24 01)...", flush=True)
+            rc.send(engine.rc2link.SIM_MODE_ON)
+            time.sleep(0.2)
+
         print("Capturando linha de base (2.0 s) sem tocar nos botões...", flush=True)
         baseline = _collect_window(engine, rc, 2.0)
 
@@ -261,6 +267,11 @@ def build_parser():
         "--adb-check",
         action="store_true",
         help="verifica apenas se existe interface adb autorizada (somente leitura)",
+    )
+    ap.add_argument(
+        "--sim",
+        action="store_true",
+        help="envia 06/24 01 (simulator mode) antes de capturar pacotes passivos",
     )
     ap.add_argument(
         "--write-map",

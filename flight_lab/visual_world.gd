@@ -2,6 +2,9 @@ extends Node3D
 ## Procedural original visuals; all environment geometry is decorative.
 var rotors: Array[Node3D] = []
 var gimbal_pivot := Node3D.new()
+var obstacles: Array[Dictionary] = []
+var home_marker := Node3D.new()
+var windsock_pivot := Node3D.new()
 
 func material(color: Color, metallic: float = 0.0, roughness: float = 0.8) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -93,6 +96,13 @@ void fragment() {
 		if i < 19:
 			for y in [0.40, 0.78, 1.08]:
 				box(self, Vector3(0.022, 0.022, 4.0), Vector3(-18, y, z - 2), wire)
+	obstacles.append({
+		"name": "Cerca Oeste",
+		"type": "box",
+		"center": Vector3(-18.0, 0.65, -50.0),
+		"half_extents": Vector3(0.25, 0.65, 38.5),
+	})
+
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4217
 	var leaf := material(Color("405b30"))
@@ -104,6 +114,70 @@ void fragment() {
 		cylinder(self, 0.13, height, Vector3(x, height / 2, z), wood)
 		ellipsoid(self, Vector3(x, height, z), Vector3(3, 2.7, 3), leaf)
 		ellipsoid(self, Vector3(x + 0.7, height + 0.5, z), Vector3(2.1, 2.0, 2.4), leaf_light)
+		obstacles.append({
+			"name": "Árvore #%d" % (i + 1),
+			"type": "cylinder",
+			"center": Vector3(x, 0.0, z),
+			"radius": 1.55,
+			"height": height + 1.4,
+		})
+
+	# Torre de Inspeção (14 m) para treino de inspeção/foto e verificação de altitude RTH
+	var steel := material(Color("8a96a3"), 0.45, 0.45)
+	var beacon := material(Color("ff4242"))
+	beacon.emission_enabled = true
+	beacon.emission = Color("ff4242")
+	cylinder(self, 0.55, 14.0, Vector3(16.0, 7.0, -28.0), steel)
+	box(self, Vector3(1.8, 0.25, 1.8), Vector3(16.0, 14.05, -28.0), dark)
+	box(self, Vector3(0.24, 0.28, 0.24), Vector3(16.0, 14.32, -28.0), beacon)
+	obstacles.append({
+		"name": "Torre de Inspeção (14m)",
+		"type": "cylinder",
+		"center": Vector3(16.0, 0.0, -28.0),
+		"radius": 0.95,
+		"height": 14.4,
+	})
+
+	# Postes e cabos aéreos (risco clássico de colisão em voo lateral)
+	var cable_mat := material(Color("222a30"), 0.2, 0.7)
+	var pole_zs := [-18.0, -42.0, -66.0]
+	for idx in range(pole_zs.size()):
+		var pz: float = pole_zs[idx]
+		cylinder(self, 0.18, 8.5, Vector3(14.0, 4.25, pz), wood)
+		box(self, Vector3(1.4, 0.12, 0.14), Vector3(14.0, 8.2, pz), steel)
+		obstacles.append({
+			"name": "Poste #%d" % (idx + 1),
+			"type": "cylinder",
+			"center": Vector3(14.0, 0.0, pz),
+			"radius": 0.42,
+			"height": 8.6,
+		})
+	box(self, Vector3(0.05, 0.05, 48.0), Vector3(13.4, 8.2, -42.0), cable_mat)
+	box(self, Vector3(0.05, 0.05, 48.0), Vector3(14.6, 8.2, -42.0), cable_mat)
+	obstacles.append({
+		"name": "Cabo Aéreo",
+		"type": "box",
+		"center": Vector3(14.0, 8.2, -42.0),
+		"half_extents": Vector3(0.65, 0.45, 24.0),
+	})
+
+	# Marcador dinâmico de Ponto Home
+	home_marker.name = "DynamicHomeMarker"
+	add_child(home_marker)
+	var home_mat := material(Color("59d9ef"))
+	home_mat.emission_enabled = true
+	home_mat.emission = Color("36b9d4")
+	cylinder(home_marker, 0.65, 0.03, Vector3(0, 0.04, 0), home_mat)
+	home_marker.position = Vector3.ZERO
+
+	# Biruta de vento próxima ao heliponto
+	cylinder(self, 0.05, 2.2, Vector3(3.6, 1.1, -1.8), steel)
+	windsock_pivot.name = "WindsockPivot"
+	add_child(windsock_pivot)
+	windsock_pivot.position = Vector3(3.6, 2.15, -1.8)
+	var sock_mat := material(Color("ff6b35"), 0.0, 0.7)
+	var sock := box(windsock_pivot, Vector3(0.18, 0.18, 0.75), Vector3(0, -0.35, 0.35), sock_mat)
+	sock.rotation.x = 0.35
 
 func build_drone(body: Node3D) -> void:
 	var shell := material(Color("c5cbd0"), 0.16, 0.42)
@@ -136,6 +210,18 @@ func build_drone(body: Node3D) -> void:
 			led.emission_enabled = true
 			led.emission = led.albedo_color
 			box(body, Vector3(0.028, 0.015, 0.028), p + Vector3(0, -0.045, 0), led)
+
+func set_home_marker(pos: Vector3) -> void:
+	home_marker.position = Vector3(pos.x, 0.0, pos.z)
+
+func update_windsock(wind_vec: Vector3) -> void:
+	var spd := Vector2(wind_vec.x, wind_vec.z).length()
+	if spd < 0.2:
+		windsock_pivot.rotation.x = -0.95
+		return
+	var yaw := atan2(wind_vec.x, wind_vec.z)
+	windsock_pivot.rotation.y = yaw
+	windsock_pivot.rotation.x = lerpf(-0.9, 0.3, clampf(spd / 12.0, 0.0, 1.0))
 
 func set_gimbal_pitch(deg: float) -> void:
 	gimbal_pivot.rotation_degrees.x = clampf(deg, -90.0, 30.0)

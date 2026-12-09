@@ -6,6 +6,17 @@ from pathlib import Path
 
 STICK_MODES = ("mode1", "mode2", "mode3")
 FLIGHT_MODES = ("CINE", "NORMAL", "SPORT")
+OPS_SCENARIOS = (
+    "LIVRE",
+    "INSPECAO_FOTO",
+    "VENTO_RTH",
+    "FALHA_GNSS",
+    "BATERIA_CRITICA",
+    "VLOS_NOSE_IN",
+)
+FAILSAFE_ACTIONS = ("RTH", "HOVER", "LAND")
+CAMERA_MODES = ("PHOTO", "VIDEO")
+PHOTO_INTERVALS = (0, 2, 5)
 RC2_ACTIONS = (
     "none",
     "gimbal_recenter_90",
@@ -13,13 +24,22 @@ RC2_ACTIONS = (
     "toggle_hud",
     "flight_pause",
     "toggle_rth",
+    "set_home",
     "take_photo",
     "toggle_record",
+    "toggle_photo_interval",
+    "toggle_camera_mode",
     "cycle_mode",
     "zoom_reset",
 )
 DEFAULT_C1_ACTION = "gimbal_recenter_90"
 DEFAULT_C2_ACTION = "cycle_camera"
+DEFAULT_DIAL_BINDINGS = {
+    "dial_l_neg": "toggle_rth",
+    "dial_l_pos": "take_photo",
+    "dial_r_neg": "toggle_record",
+    "dial_r_pos": "flight_pause",
+}
 PHYSICAL_CONTROLS = (
     "flight_mode",
     "flight_pause",
@@ -271,7 +291,26 @@ class RC2FeatureController:
         self.csc_active = False
         self.csc_progress = 0.0
         self.csc_seq = 0
-        self.dial_bindings = dict.fromkeys(DIAL_BINDING_KEYS, "none")
+        self.set_home_seq = 0
+        self.camera_mode = "PHOTO"
+        self.camera_mode_seq = 0
+        self.photo_interval_s = 0
+        self.photo_interval_seq = 0
+        self.scenario = "LIVRE"
+        self.scenario_seq = 0
+        self.wind_level = 0
+        self.wind_dir_deg = 45.0
+        self.wind_seq = 0
+        self.gnss_enabled = True
+        self.gnss_seq = 0
+        self.apas_enabled = True
+        self.apas_seq = 0
+        self.failsafe_action = "RTH"
+        self.failsafe_seq = 0
+        self.signal_loss_seq = 0
+        self.battery_override_pct = None
+        self.battery_seq = 0
+        self.dial_bindings = dict(DEFAULT_DIAL_BINDINGS)
         self._prev_dial_buttons = [False, False, False, False]
 
         self.physical_buttons = {
@@ -310,6 +349,8 @@ class RC2FeatureController:
             self.c1_action = data["c1_action"]
         if data.get("c2_action") in RC2_ACTIONS:
             self.c2_action = data["c2_action"]
+        if data.get("failsafe_action") in FAILSAFE_ACTIONS:
+            self.failsafe_action = data["failsafe_action"]
         raw_bindings = data.get("dial_bindings")
         if isinstance(raw_bindings, dict):
             for k in DIAL_BINDING_KEYS:
@@ -325,6 +366,7 @@ class RC2FeatureController:
             "rth_altitude_m": self.rth_altitude_m,
             "c1_action": self.c1_action,
             "c2_action": self.c2_action,
+            "failsafe_action": self.failsafe_action,
             "dial_bindings": dict(self.dial_bindings),
         }
         target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -340,13 +382,24 @@ class RC2FeatureController:
         elif action == "toggle_rth":
             self.rth_active = not self.rth_active
             self.rth_seq += 1
+        elif action == "set_home":
+            self.set_home_seq += 1
         elif action == "take_photo":
+            self.camera_mode = "PHOTO"
             self.photo_count += 1
             self.photo_seq += 1
         elif action == "toggle_record":
+            self.camera_mode = "VIDEO"
             self.recording = not self.recording
             self.record_started_monotonic = ts if self.recording else None
             self.record_seq += 1
+        elif action == "toggle_photo_interval":
+            idx = PHOTO_INTERVALS.index(self.photo_interval_s)
+            self.photo_interval_s = PHOTO_INTERVALS[(idx + 1) % len(PHOTO_INTERVALS)]
+            self.photo_interval_seq += 1
+        elif action == "toggle_camera_mode":
+            self.camera_mode = "VIDEO" if self.camera_mode == "PHOTO" else "PHOTO"
+            self.camera_mode_seq += 1
         elif action == "cycle_mode":
             idx = FLIGHT_MODES.index(self.flight_mode)
             self.flight_mode = FLIGHT_MODES[(idx + 1) % len(FLIGHT_MODES)]
@@ -374,6 +427,15 @@ class RC2FeatureController:
             "c2_action",
             "dial_bindings",
             "focus_locked",
+            "camera_mode",
+            "photo_interval_s",
+            "scenario",
+            "wind_level",
+            "wind_dir_deg",
+            "gnss_enabled",
+            "apas_enabled",
+            "failsafe_action",
+            "battery_override_pct",
             "action",
             "save_prefs",
         }
@@ -433,6 +495,70 @@ class RC2FeatureController:
                 raise ValueError("focus_locked must be boolean")
             self.focus_locked = payload["focus_locked"]
 
+        if "camera_mode" in payload:
+            cmode = str(payload["camera_mode"]).upper()
+            if cmode not in CAMERA_MODES:
+                raise ValueError(f"Invalid camera_mode {cmode!r}; expected {CAMERA_MODES}")
+            self.camera_mode = cmode
+            self.camera_mode_seq += 1
+
+        if "photo_interval_s" in payload:
+            interval = payload["photo_interval_s"]
+            if isinstance(interval, bool) or not isinstance(interval, int) or interval not in PHOTO_INTERVALS:
+                raise ValueError(f"photo_interval_s must be one of {PHOTO_INTERVALS}")
+            self.photo_interval_s = interval
+            self.photo_interval_seq += 1
+
+        if "scenario" in payload:
+            scen = str(payload["scenario"]).upper()
+            if scen not in OPS_SCENARIOS:
+                raise ValueError(f"Invalid scenario {scen!r}; expected {OPS_SCENARIOS}")
+            self.scenario = scen
+            self.scenario_seq += 1
+
+        if "wind_level" in payload:
+            wl = payload["wind_level"]
+            if isinstance(wl, bool) or not isinstance(wl, int) or not 0 <= wl <= 3:
+                raise ValueError("wind_level must be an integer between 0 and 3")
+            self.wind_level = wl
+            self.wind_seq += 1
+
+        if "wind_dir_deg" in payload:
+            wd = payload["wind_dir_deg"]
+            if isinstance(wd, bool) or not isinstance(wd, (int, float)):
+                raise ValueError("wind_dir_deg must be a number")
+            self.wind_dir_deg = round(float(wd) % 360.0, 1)
+            self.wind_seq += 1
+
+        if "gnss_enabled" in payload:
+            if not isinstance(payload["gnss_enabled"], bool):
+                raise ValueError("gnss_enabled must be boolean")
+            self.gnss_enabled = payload["gnss_enabled"]
+            self.gnss_seq += 1
+
+        if "apas_enabled" in payload:
+            if not isinstance(payload["apas_enabled"], bool):
+                raise ValueError("apas_enabled must be boolean")
+            self.apas_enabled = payload["apas_enabled"]
+            self.apas_seq += 1
+
+        if "failsafe_action" in payload:
+            fa = str(payload["failsafe_action"]).upper()
+            if fa not in FAILSAFE_ACTIONS:
+                raise ValueError(f"Invalid failsafe_action {fa!r}; expected {FAILSAFE_ACTIONS}")
+            self.failsafe_action = fa
+            self.failsafe_seq += 1
+
+        if "battery_override_pct" in payload:
+            bp = payload["battery_override_pct"]
+            if bp is not None:
+                if isinstance(bp, bool) or not isinstance(bp, (int, float)) or not 5.0 <= float(bp) <= 100.0:
+                    raise ValueError("battery_override_pct must be between 5 and 100")
+                self.battery_override_pct = round(float(bp), 1)
+                self.battery_seq += 1
+            else:
+                self.battery_override_pct = None
+
         if "action" in payload:
             action = payload["action"]
             if action == "flight_pause":
@@ -476,6 +602,14 @@ class RC2FeatureController:
                 self._trigger_action("cycle_camera", now=ts)
             elif action == "toggle_hud":
                 self._trigger_action("toggle_hud", now=ts)
+            elif action == "set_home":
+                self._trigger_action("set_home", now=ts)
+            elif action == "toggle_photo_interval":
+                self._trigger_action("toggle_photo_interval", now=ts)
+            elif action == "toggle_camera_mode":
+                self._trigger_action("toggle_camera_mode", now=ts)
+            elif action == "inject_signal_loss":
+                self.signal_loss_seq += 1
             else:
                 raise ValueError(f"Unknown action {action!r}")
 
@@ -578,6 +712,25 @@ class RC2FeatureController:
             "csc_active": self.csc_active,
             "csc_progress": self.csc_progress,
             "csc_seq": self.csc_seq,
+            "set_home_seq": self.set_home_seq,
+            "camera_mode": self.camera_mode,
+            "camera_mode_seq": self.camera_mode_seq,
+            "photo_interval_s": self.photo_interval_s,
+            "photo_interval_seq": self.photo_interval_seq,
+            "scenario": self.scenario,
+            "scenario_seq": self.scenario_seq,
+            "wind_level": self.wind_level,
+            "wind_dir_deg": self.wind_dir_deg,
+            "wind_seq": self.wind_seq,
+            "gnss_enabled": self.gnss_enabled,
+            "gnss_seq": self.gnss_seq,
+            "apas_enabled": self.apas_enabled,
+            "apas_seq": self.apas_seq,
+            "failsafe_action": self.failsafe_action,
+            "failsafe_seq": self.failsafe_seq,
+            "signal_loss_seq": self.signal_loss_seq,
+            "battery_override_pct": self.battery_override_pct,
+            "battery_seq": self.battery_seq,
             "dial_bindings": dict(self.dial_bindings),
             "physical_buttons": dict(self.physical_buttons),
         }

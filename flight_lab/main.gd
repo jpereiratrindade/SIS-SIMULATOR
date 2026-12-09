@@ -2,6 +2,9 @@ extends Node3D
 const RC = preload("res://rc_input.gd")
 const VisualWorld = preload("res://visual_world.gd")
 const ProHUD = preload("res://pro_hud.gd")
+const OpsSystems = preload("res://ops_systems.gd")
+const TouchControls = preload("res://touch_controls.gd")
+
 const MAX_ALT := 120.0
 const DEAD := 0.07
 const GIMBAL_MIN := -90.0
@@ -14,7 +17,10 @@ var drone := Node3D.new()
 var body := Node3D.new()
 var camera := Camera3D.new()
 var hud := ProHUD.new()
+var touch_ui := TouchControls.new()
 var visuals := VisualWorld.new()
+var ops: OpsSystems = OpsSystems.new()
+
 var last_view := -1
 var orbit_angle := 0.0
 var ground: MeshInstance3D
@@ -27,6 +33,7 @@ var view := 0
 var mode := 1
 var scene_name := "Campo experimental"
 var spawn := Vector3(0, 0.25, 0)
+var home_pos := Vector3(0, 0.25, 0)
 var last_input := Vector4.ZERO
 var floor_y := 0.25
 var speed_modes := [2.0, 6.0, 12.0]
@@ -49,8 +56,6 @@ var c1_action := "gimbal_recenter_90"
 var c2_action := "cycle_camera"
 var stick_mode := "mode2"
 var csc_progress := 0.0
-var csc_timer := 0.0
-var csc_latched := false
 var _seen_seqs: Dictionary = {}
 var _seqs_initialized := false
 
@@ -80,6 +85,7 @@ func _ready() -> void:
 	drone.add_child(body)
 	add_child(visuals)
 	visuals.build_environment(e, sun, ground, pad)
+	ops.obstacles = visuals.obstacles
 	visuals.build_drone(body)
 	visuals.set_gimbal_pitch(gimbal_deg)
 	add_child(camera)
@@ -90,20 +96,35 @@ func _ready() -> void:
 		get_tree().quit(2)
 		return
 	drone.position = spawn
+	home_pos = spawn
 	_build_hud()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		call_deferred("_smoke_test")
 
 func _smoke_test() -> void:
-	if visuals.rotors.size() != 4 or not is_instance_valid(hud) or not is_instance_valid(visuals.gimbal_pivot):
+	if visuals.rotors.size() != 4 or not is_instance_valid(hud) or not is_instance_valid(visuals.gimbal_pivot) or not is_instance_valid(touch_ui):
 		push_error("FLIGHT_EXP00_B_SMOKE_FAILED")
 		get_tree().quit(3)
 		return
 	visuals.set_gimbal_pitch(-45.0)
 	zoom_factor = 2.0
+	ops.step_wind(0.1)
+	ops.step_battery(0.1, true, true, Vector3(2.0, 0.0, 0.0), 1, 4.0, 15.0)
+	var prox := ops.sample_proximity(drone.position, heading)
+	var apas := ops.apply_apas_brake(drone.position, Vector3(2.0, 0.0, -2.0), 1)
+	if not prox.has("min_dist") or not apas.has("vel"):
+		push_error("FLIGHT_OPS_CHALLENGES_FAILED")
+		get_tree().quit(4)
+		return
+	_set_home()
 	_execute_action("cycle_mode", true)
 	_execute_action("gimbal_recenter_90", true)
 	_execute_action("zoom_reset", true)
+	_execute_action("take_photo", true)
+	_execute_action("toggle_record", true)
+	_execute_action("toggle_record", true)
+	_apply_scenario("INSPECAO_FOTO")
+	_apply_scenario("LIVRE")
 	for i in range(4):
 		view = i
 		await get_tree().physics_frame
@@ -112,6 +133,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_SMOKE_READY scene=", scene_name)
 	print("FLIGHT_EXP00_B_READY cameras=4 rotors=", visuals.rotors.size())
 	print("FLIGHT_RC2_FULL_READY")
+	print("FLIGHT_OPS_CHALLENGES_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -142,6 +164,7 @@ func _load_args() -> bool:
 			add_child(imported)
 			ground.hide()
 			visuals.hide()
+			ops.obstacles = []
 			get_node("HomePad").hide()
 			for child in get_children():
 				if child is MeshInstance3D and child != imported:
@@ -154,12 +177,34 @@ func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	layer.add_child(hud)
+	layer.add_child(touch_ui)
+	touch_ui.action_triggered.connect(_on_touch_action)
+
+func _on_touch_action(action_name: String) -> void:
+	match action_name:
+		"next_scenario":
+			var idx := OpsSystems.SCENARIO_ORDER.find(ops.scenario)
+			_apply_scenario(OpsSystems.SCENARIO_ORDER[(idx + 1) % OpsSystems.SCENARIO_ORDER.size()])
+		"cycle_wind":
+			ops.wind_level = (ops.wind_level + 1) % OpsSystems.WIND_SPEEDS.size()
+			_toast("VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
+		"toggle_gnss":
+			ops.gnss_enabled = not ops.gnss_enabled
+			_toast("GNSS ATIVO" if ops.gnss_enabled else "MODO ATTI (SEM GNSS)")
+		"toggle_apas":
+			ops.apas_enabled = not ops.apas_enabled
+			_toast("SENSORES APAS ON" if ops.apas_enabled else "SENSORES APAS OFF")
+		_:
+			_execute_action(action_name)
 
 func _toast(msg: String) -> void:
 	status_toast = msg
-	status_toast_timer = 2.4
+	status_toast_timer = 2.6
 
 func _toggle_arm() -> void:
+	if ops.battery_empty:
+		_toast("BATERIA 0% — REINICIE (R)")
+		return
 	if armed:
 		if not airborne:
 			armed = false
@@ -182,7 +227,7 @@ func _handle_csc_toggle() -> void:
 			rth_phase = "IDLE"
 			flight_pause = false
 			_toast("CSC: MOTORES DESARMADOS")
-	elif source == "RC2" and rc.fresh():
+	elif source == "RC2" and rc.fresh() and not ops.battery_empty:
 		armed = true
 		flight_pause = false
 		_toast("CSC: MOTORES ARMADOS")
@@ -194,7 +239,17 @@ func _toggle_flight_pause() -> void:
 	flight_pause = not flight_pause
 	_toast("FLIGHT PAUSE ATIVO" if flight_pause else "FLIGHT PAUSE LIBERADO")
 
+func _set_home() -> void:
+	home_pos = Vector3(drone.position.x, floor_y, drone.position.z)
+	visuals.set_home_marker(home_pos)
+	_toast("PONTO HOME ATUALIZADO")
+
 func _start_rth() -> void:
+	if not ops.gnss_enabled:
+		rth_active = false
+		rth_phase = "IDLE"
+		_toast("RTH BLOQUEADO: SEM GNSS (ATTI)")
+		return
 	if not armed or not airborne:
 		rth_active = false
 		rth_phase = "IDLE"
@@ -202,9 +257,15 @@ func _start_rth() -> void:
 		return
 	flight_pause = false
 	rth_active = true
-	var dist := Vector2(spawn.x - drone.position.x, spawn.z - drone.position.z).length()
+	ops.smart_rth_countdown = -1.0
+	ops.smart_rth_dismissed = true
+	var dist := Vector2(home_pos.x - drone.position.x, home_pos.z - drone.position.z).length()
 	rth_phase = "DESCEND" if dist <= 2.5 else "CLIMB"
-	_toast("RTH ATIVO -> HOME (%.0fm)" % rth_altitude_m)
+	var max_obs := ops.max_obstacle_height_along_path(drone.position, home_pos)
+	if max_obs > 0.5 and rth_altitude_m < max_obs + 1.5:
+		_toast("RTH ATIVO — CUIDADO: OBSTÁCULO %.0fm NA ROTA!" % max_obs)
+	else:
+		_toast("RTH ATIVO -> HOME (%.0fm)" % rth_altitude_m)
 
 func _cancel_rth(reason: String) -> void:
 	if rth_active:
@@ -212,29 +273,63 @@ func _cancel_rth(reason: String) -> void:
 		rth_phase = "IDLE"
 		_toast(reason)
 
+func _save_media_json(file_path: String, meta: Dictionary) -> void:
+	var f := FileAccess.open(file_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(meta, "\t") + "\n")
+		f.close()
+
 func _capture_photo(dry_run: bool = false) -> void:
+	ops.camera_mode = "PHOTO"
 	photo_count += 1
 	photo_flash = 1.0
+	ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.012)
 	_toast("FOTO #%d CAPTURADA" % photo_count)
 	if dry_run or DisplayServer.get_name() == "headless":
 		return
 	var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR")
 	DirAccess.make_dir_recursive_absolute(pic_dir)
 	var stamp := Time.get_datetime_string_from_system(false, true).replace(":", "-").replace(" ", "_")
-	var file_path := pic_dir.path_join("rc2_%s_%03d.png" % [stamp, photo_count])
+	var base := pic_dir.path_join("rc2_%s_%03d" % [stamp, photo_count])
 	var tex := get_viewport().get_texture()
 	if tex != null:
 		var img := tex.get_image()
 		if img != null:
-			img.save_png(file_path)
+			img.save_png(base + ".png")
+	_save_media_json(base + ".json", {
+		"type": "photo",
+		"index": photo_count,
+		"scenario": ops.scenario,
+		"alt_m": snappedf(drone.position.y - floor_y, 0.1),
+		"pos": [snappedf(drone.position.x, 0.1), snappedf(drone.position.z, 0.1)],
+		"heading_deg": roundi(fposmod(rad_to_deg(-heading), 360.0)),
+		"gimbal_deg": snappedf(gimbal_deg, 0.1),
+		"zoom_factor": snappedf(zoom_factor, 0.1),
+		"wind_ms": snappedf(ops.wind_speed_ms, 0.1),
+		"battery_pct": snappedf(ops.battery_pct, 0.1),
+	})
 
-func _toggle_record() -> void:
+func _toggle_record(dry_run: bool = false) -> void:
+	ops.camera_mode = "VIDEO"
 	recording = not recording
 	if recording:
 		record_elapsed = 0.0
-		_toast("GRAVAÇÃO INICIADA")
+		_toast("GRAVAÇÃO INICIADA (REC)")
 	else:
-		_toast("GRAVAÇÃO FINALIZADA")
+		ops.clips_count += 1
+		ops.total_rec_s += record_elapsed
+		_toast("FILMAGEM SALVA (%.1fs)" % record_elapsed)
+		if not dry_run and DisplayServer.get_name() != "headless":
+			var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR")
+			DirAccess.make_dir_recursive_absolute(pic_dir)
+			var stamp := Time.get_datetime_string_from_system(false, true).replace(":", "-").replace(" ", "_")
+			_save_media_json(pic_dir.path_join("clip_%s_%03d.json" % [stamp, ops.clips_count]), {
+				"type": "video",
+				"clip_index": ops.clips_count,
+				"duration_s": snappedf(record_elapsed, 0.1),
+				"scenario": ops.scenario,
+				"battery_pct": snappedf(ops.battery_pct, 0.1),
+			})
 
 func _reset_drone() -> void:
 	armed = false
@@ -244,9 +339,33 @@ func _reset_drone() -> void:
 	rth_phase = "IDLE"
 	velocity = Vector3.ZERO
 	drone.position = spawn
+	home_pos = spawn
+	visuals.set_home_marker(home_pos)
 	heading = 0.0
 	last_view = -1
+	ops.reset_session()
 	_toast("DRONE REINICIADO NO HOME PAD")
+
+func _apply_scenario(scen_name: String) -> void:
+	var cfg := ops.apply_scenario(scen_name, floor_y)
+	velocity = Vector3.ZERO
+	flight_pause = false
+	rth_active = false
+	rth_phase = "IDLE"
+	drone.position = cfg.get("pos", spawn)
+	heading = float(cfg.get("heading", 0.0))
+	drone.rotation.y = heading
+	view = int(cfg.get("view", 0))
+	last_view = -1
+	home_pos = spawn
+	visuals.set_home_marker(home_pos)
+	airborne = drone.position.y > floor_y + 0.01
+	var wants_armed := bool(cfg.get("armed", false))
+	if wants_armed and (source == "TECLADO" or rc.fresh()):
+		armed = true
+	else:
+		armed = false
+	_toast(str(cfg.get("toast", scen_name)))
 
 func _execute_action(action: String, dry_run: bool = false) -> void:
 	match action:
@@ -267,10 +386,21 @@ func _execute_action(action: String, dry_run: bool = false) -> void:
 				_cancel_rth("RTH CANCELADO")
 			else:
 				_start_rth()
+		"set_home":
+			_set_home()
 		"take_photo":
 			_capture_photo(dry_run)
 		"toggle_record":
-			_toggle_record()
+			_toggle_record(dry_run)
+		"toggle_photo_interval":
+			var intervals := [0, 2, 5]
+			var idx := intervals.find(ops.photo_interval_s)
+			ops.photo_interval_s = intervals[(idx + 1) % intervals.size()]
+			ops.interval_accum = 0.0
+			_toast("FOTO: ÚNICA" if ops.photo_interval_s == 0 else "INTERVALO FOTO: %ds" % ops.photo_interval_s)
+		"toggle_camera_mode":
+			ops.camera_mode = "VIDEO" if ops.camera_mode == "PHOTO" else "PHOTO"
+			_toast("CÂMERA: " + ("VÍDEO" if ops.camera_mode == "VIDEO" else "FOTO"))
 		"cycle_mode":
 			mode = (mode + 1) % 3
 			_toast("MODO " + mode_names[mode])
@@ -290,18 +420,11 @@ func _sync_bridge_rc2() -> void:
 	csc_progress = float(rc2.get("csc_progress", 0.0))
 
 	var seq_keys := [
-		"flight_mode_seq",
-		"flight_pause_seq",
-		"rth_seq",
-		"record_seq",
-		"photo_seq",
-		"gimbal_preset_seq",
-		"camera_seq",
-		"hud_seq",
-		"zoom_reset_seq",
-		"arm_seq",
-		"reset_seq",
-		"csc_seq",
+		"flight_mode_seq", "flight_pause_seq", "rth_seq", "record_seq", "photo_seq",
+		"gimbal_preset_seq", "camera_seq", "hud_seq", "zoom_reset_seq", "arm_seq",
+		"reset_seq", "csc_seq", "set_home_seq", "camera_mode_seq", "photo_interval_seq",
+		"scenario_seq", "wind_seq", "gnss_seq", "apas_seq", "failsafe_seq",
+		"signal_loss_seq", "battery_seq",
 	]
 
 	if not _seqs_initialized:
@@ -312,6 +435,13 @@ func _sync_bridge_rc2() -> void:
 			mode = init_mode
 		recording = bool(rc2.get("recording", false))
 		photo_count = int(rc2.get("photo_count", 0))
+		ops.wind_level = clampi(int(rc2.get("wind_level", 0)), 0, 3)
+		ops.wind_dir_deg = float(rc2.get("wind_dir_deg", 45.0))
+		ops.gnss_enabled = bool(rc2.get("gnss_enabled", true))
+		ops.apas_enabled = bool(rc2.get("apas_enabled", true))
+		ops.failsafe_action = str(rc2.get("failsafe_action", "RTH"))
+		ops.photo_interval_s = int(rc2.get("photo_interval_s", 0))
+		ops.camera_mode = str(rc2.get("camera_mode", "PHOTO"))
 		_seqs_initialized = true
 		return
 
@@ -333,18 +463,29 @@ func _sync_bridge_rc2() -> void:
 		else:
 			_cancel_rth("RTH CANCELADO")
 
+	if int(rc2.get("set_home_seq", 0)) != int(_seen_seqs.get("set_home_seq", 0)):
+		_seen_seqs["set_home_seq"] = int(rc2.get("set_home_seq", 0))
+		_set_home()
+
 	if int(rc2.get("record_seq", 0)) != int(_seen_seqs.get("record_seq", 0)):
 		_seen_seqs["record_seq"] = int(rc2.get("record_seq", 0))
-		recording = bool(rc2.get("recording", false))
-		if recording:
-			record_elapsed = 0.0
-			_toast("GRAVAÇÃO INICIADA")
-		else:
-			_toast("GRAVAÇÃO FINALIZADA")
+		if bool(rc2.get("recording", false)) != recording:
+			_toggle_record(false)
 
 	if int(rc2.get("photo_seq", 0)) != int(_seen_seqs.get("photo_seq", 0)):
 		_seen_seqs["photo_seq"] = int(rc2.get("photo_seq", 0))
 		_capture_photo(false)
+
+	if int(rc2.get("camera_mode_seq", 0)) != int(_seen_seqs.get("camera_mode_seq", 0)):
+		_seen_seqs["camera_mode_seq"] = int(rc2.get("camera_mode_seq", 0))
+		ops.camera_mode = str(rc2.get("camera_mode", "PHOTO"))
+		_toast("CÂMERA: " + ("VÍDEO" if ops.camera_mode == "VIDEO" else "FOTO"))
+
+	if int(rc2.get("photo_interval_seq", 0)) != int(_seen_seqs.get("photo_interval_seq", 0)):
+		_seen_seqs["photo_interval_seq"] = int(rc2.get("photo_interval_seq", 0))
+		ops.photo_interval_s = int(rc2.get("photo_interval_s", 0))
+		ops.interval_accum = 0.0
+		_toast("FOTO: ÚNICA" if ops.photo_interval_s == 0 else "INTERVALO FOTO: %ds" % ops.photo_interval_s)
 
 	if int(rc2.get("gimbal_preset_seq", 0)) != int(_seen_seqs.get("gimbal_preset_seq", 0)):
 		_seen_seqs["gimbal_preset_seq"] = int(rc2.get("gimbal_preset_seq", 0))
@@ -377,6 +518,42 @@ func _sync_bridge_rc2() -> void:
 		_seen_seqs["csc_seq"] = int(rc2.get("csc_seq", 0))
 		_handle_csc_toggle()
 
+	if int(rc2.get("scenario_seq", 0)) != int(_seen_seqs.get("scenario_seq", 0)):
+		_seen_seqs["scenario_seq"] = int(rc2.get("scenario_seq", 0))
+		_apply_scenario(str(rc2.get("scenario", "LIVRE")))
+
+	if int(rc2.get("wind_seq", 0)) != int(_seen_seqs.get("wind_seq", 0)):
+		_seen_seqs["wind_seq"] = int(rc2.get("wind_seq", 0))
+		ops.wind_level = clampi(int(rc2.get("wind_level", 0)), 0, 3)
+		ops.wind_dir_deg = float(rc2.get("wind_dir_deg", 45.0))
+		_toast("VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
+
+	if int(rc2.get("gnss_seq", 0)) != int(_seen_seqs.get("gnss_seq", 0)):
+		_seen_seqs["gnss_seq"] = int(rc2.get("gnss_seq", 0))
+		ops.gnss_enabled = bool(rc2.get("gnss_enabled", true))
+		_toast("GNSS ATIVO" if ops.gnss_enabled else "FALHA GNSS — MODO ATTI!")
+
+	if int(rc2.get("apas_seq", 0)) != int(_seen_seqs.get("apas_seq", 0)):
+		_seen_seqs["apas_seq"] = int(rc2.get("apas_seq", 0))
+		ops.apas_enabled = bool(rc2.get("apas_enabled", true))
+		_toast("APAS ON" if ops.apas_enabled else "APAS OFF")
+
+	if int(rc2.get("failsafe_seq", 0)) != int(_seen_seqs.get("failsafe_seq", 0)):
+		_seen_seqs["failsafe_seq"] = int(rc2.get("failsafe_seq", 0))
+		ops.failsafe_action = str(rc2.get("failsafe_action", "RTH"))
+		_toast("FAILSAFE: " + ops.failsafe_action)
+
+	if int(rc2.get("signal_loss_seq", 0)) != int(_seen_seqs.get("signal_loss_seq", 0)):
+		_seen_seqs["signal_loss_seq"] = int(rc2.get("signal_loss_seq", 0))
+		ops.signal_loss_timer = 6.0
+		_toast("SIMULAÇÃO: PERDA DE SINAL O4!")
+
+	if int(rc2.get("battery_seq", 0)) != int(_seen_seqs.get("battery_seq", 0)):
+		_seen_seqs["battery_seq"] = int(rc2.get("battery_seq", 0))
+		if rc2.get("battery_override_pct") != null:
+			ops.set_battery(float(rc2.get("battery_override_pct", 100.0)))
+			_toast("BATERIA AJUSTADA: %.0f%%" % ops.battery_pct)
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
@@ -395,33 +572,30 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_toast("POUSE ANTES DE DESARMAR")
 			else:
 				_toggle_arm()
-		KEY_C:
-			_execute_action("cycle_camera")
-		KEY_F1:
-			hud.details = not hud.details
-		KEY_F2:
-			_execute_action(c1_action)
-		KEY_F3:
-			_execute_action(c2_action)
-		KEY_M:
-			_execute_action("cycle_mode")
-		KEY_P:
-			_toggle_flight_pause()
-		KEY_H:
-			_execute_action("toggle_rth")
-		KEY_G:
-			_execute_action("gimbal_recenter_90")
+		KEY_C: _execute_action("cycle_camera")
+		KEY_F1: hud.details = not hud.details
+		KEY_F2: _execute_action(c1_action)
+		KEY_F3: _execute_action(c2_action)
+		KEY_M: _execute_action("cycle_mode")
+		KEY_P: _execute_action("flight_pause")
+		KEY_H: _execute_action("toggle_rth")
+		KEY_U: _execute_action("set_home")
+		KEY_G: _execute_action("gimbal_recenter_90")
 		KEY_F:
 			focus_locked = not focus_locked
 			_toast("FOCO AF TRAVADO" if focus_locked else "FOCO AF LIVRE")
-		KEY_K:
-			_capture_photo(false)
-		KEY_V:
-			_toggle_record()
-		KEY_R:
-			_reset_drone()
-		KEY_ESCAPE:
-			get_tree().quit()
+		KEY_K: _execute_action("take_photo")
+		KEY_V: _execute_action("toggle_record")
+		KEY_I: _execute_action("toggle_photo_interval")
+		KEY_N: _on_touch_action("next_scenario")
+		KEY_B: _on_touch_action("cycle_wind")
+		KEY_T: _on_touch_action("toggle_gnss")
+		KEY_O: _on_touch_action("toggle_apas")
+		KEY_X:
+			ops.signal_loss_timer = 6.0
+			_toast("SIMULAÇÃO: PERDA DE SINAL O4!")
+		KEY_R: _reset_drone()
+		KEY_ESCAPE: get_tree().quit()
 
 func _input_axes() -> Vector4:
 	if source == "RC2":
@@ -437,10 +611,9 @@ func _dead(x: float) -> float:
 	return 0.0 if absf(x) <= DEAD else signf(x) * (absf(x) - DEAD) / (1.0 - DEAD)
 
 func _compute_rth_target(dt: float) -> Vector3:
-	var to_home := Vector2(spawn.x - drone.position.x, spawn.z - drone.position.z)
+	var to_home := Vector2(home_pos.x - drone.position.x, home_pos.z - drone.position.z)
 	var dist := to_home.length()
 	var current_alt := drone.position.y - floor_y
-	var desired_heading := heading
 
 	if rth_phase == "CLIMB":
 		if dist <= 2.5:
@@ -455,14 +628,13 @@ func _compute_rth_target(dt: float) -> Vector3:
 			rth_phase = "DESCEND"
 		else:
 			var dir2 := to_home / maxf(dist, 0.001)
-			desired_heading = atan2(-dir2.x, -dir2.y)
+			var desired_heading := atan2(-dir2.x, -dir2.y)
 			heading = lerp_angle(heading, desired_heading, minf(dt * 2.5, 1.0))
 			drone.rotation.y = heading
 			var horiz_speed := minf(dist * 1.4, 8.0)
 			var alt_err := rth_altitude_m - current_alt
 			return Vector3(dir2.x * horiz_speed, clampf(alt_err * 1.2, -2.0, 2.5), dir2.y * horiz_speed)
 
-	# DESCEND
 	var center_vel := Vector2.ZERO
 	if dist > 0.08:
 		center_vel = to_home.limit_length(1.5) * 1.6
@@ -470,7 +642,7 @@ func _compute_rth_target(dt: float) -> Vector3:
 		armed = false
 		rth_active = false
 		rth_phase = "IDLE"
-		_toast("RTH CONCLUÍDO NO HOME PAD")
+		_toast("RTH CONCLUÍDO NO HOME")
 		return Vector3.ZERO
 	return Vector3(center_vel.x, -2.2, center_vel.y)
 
@@ -484,6 +656,43 @@ func _physics_process(dt: float) -> void:
 	photo_flash = maxf(0.0, photo_flash - dt * 3.5)
 	if recording:
 		record_elapsed += dt
+		ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.004 * dt)
+
+	ops.step_wind(dt)
+	visuals.update_windsock(ops.current_wind)
+
+	var dist_home := Vector2(drone.position.x - home_pos.x, drone.position.z - home_pos.z).length()
+	var alt_now := drone.position.y - floor_y
+	if airborne:
+		ops.flight_time_s += dt
+		ops.max_alt_m = maxf(ops.max_alt_m, alt_now)
+		ops.max_dist_m = maxf(ops.max_dist_m, dist_home)
+
+	var bat_ev := ops.step_battery(dt, armed, airborne, velocity, mode, ops.wind_speed_ms, dist_home)
+	if bat_ev == "TRIGGER_SMART_RTH":
+		if ops.gnss_enabled:
+			_start_rth()
+		else:
+			_toast("BATERIA BAIXA (SEM GNSS PARA RTH!)")
+	elif bat_ev == "CRITICAL_AUTOLAND":
+		_cancel_rth("BATERIA CRÍTICA: POUSO AUTOMÁTICO!")
+		_toast("BATERIA <= 10%: POUSO CRÍTICO FORÇADO")
+	elif bat_ev == "BATTERY_EMPTY":
+		armed = false
+		rth_active = false
+		rth_phase = "IDLE"
+		_toast("BATERIA ESGOTADA (0%)!")
+
+	var link_ev := ops.step_link(dt, dist_home)
+	if link_ev == "SIGNAL_LOST" and airborne:
+		if ops.failsafe_action == "RTH" and ops.gnss_enabled:
+			_start_rth()
+		elif ops.failsafe_action == "HOVER":
+			flight_pause = true
+			_toast("SINAL O4 PERDIDO: FAILSAFE HOVER")
+		else:
+			ops.critical_autoland = true
+			_toast("SINAL O4 PERDIDO: FAILSAFE POUSO")
 
 	if (source == "RC2" and not rc.fresh()) or not get_window().has_focus():
 		armed = false
@@ -492,13 +701,20 @@ func _physics_process(dt: float) -> void:
 			_cancel_rth("RTH INTERROMPIDO (FAILSAFE)")
 
 	var raw_sticks := _input_axes()
+	if ops.signal_pct <= 0.1:
+		raw_sticks = Vector4.ZERO
 	if rth_active and raw_sticks.length() > 0.55:
 		_cancel_rth("RTH INTERROMPIDO PELO PILOTO")
 	if flight_pause and raw_sticks.length() > 0.20:
 		flight_pause = false
 		_toast("FLIGHT PAUSE LIBERADO")
 
-	# Gimbal tilt (left dial or [ / ]) and Zoom (right dial or - / =)
+	if ops.photo_interval_s > 0 and armed and airborne and not recording:
+		ops.interval_accum += dt
+		if ops.interval_accum >= float(ops.photo_interval_s):
+			ops.interval_accum = 0.0
+			_capture_photo(false)
+
 	var dial_l: float = float(rc.dials.x) if (source == "RC2" and rc.fresh()) else 0.0
 	var dial_r: float = float(rc.dials.y) if (source == "RC2" and rc.fresh()) else 0.0
 	var key_gimbal := float(Input.is_physical_key_pressed(KEY_BRACKETRIGHT)) - float(Input.is_physical_key_pressed(KEY_BRACKETLEFT))
@@ -511,12 +727,32 @@ func _physics_process(dt: float) -> void:
 	if zoom_rate != 0.0:
 		zoom_factor = clampf(zoom_factor + zoom_rate * 1.8 * dt, ZOOM_MIN, ZOOM_MAX)
 
+	var prox := ops.sample_proximity(drone.position, heading)
+	if bool(prox.get("collided", false)) and (armed or airborne):
+		ops.collisions += 1
+		armed = false
+		rth_active = false
+		rth_phase = "IDLE"
+		flight_pause = false
+		velocity = Vector3(0.0, -1.5, 0.0)
+		_toast("COLISÃO COM %s! (R p/ reiniciar)" % str(prox.get("collision_name", "OBSTÁCULO")))
+
 	last_input = raw_sticks if armed else Vector4.ZERO
 	var a := Vector4(_dead(last_input.x), _dead(last_input.y), _dead(last_input.z), _dead(last_input.w))
 	var target := Vector3.ZERO
 	var accel := 5.0
+	var apas_braking := false
 
-	if armed and rth_active:
+	if ops.battery_empty:
+		target = Vector3(0.0, -6.0, 0.0)
+		accel = 9.0
+	elif armed and ops.critical_autoland:
+		heading -= a.w * 1.2 * dt
+		drone.rotation.y = heading
+		var p_crit: Vector3 = Vector3(a.x, 0, -a.y).limit_length() * 3.0
+		p_crit = p_crit.rotated(Vector3.UP, heading)
+		target = Vector3(p_crit.x, -1.6, p_crit.z)
+	elif armed and rth_active:
 		target = _compute_rth_target(dt)
 		accel = 6.0
 	elif armed and flight_pause:
@@ -528,9 +764,24 @@ func _physics_process(dt: float) -> void:
 		var planar: Vector3 = Vector3(a.x, 0, -a.y).limit_length() * float(speed_modes[mode])
 		planar = planar.rotated(Vector3.UP, heading)
 		target = Vector3(planar.x, a.z * 3.0, planar.z)
+		if ops.gnss_enabled:
+			# Vento forte reduz velocidade contra o vento e gera leve rajada
+			if ops.wind_speed_ms > 0.5:
+				target += ops.current_wind * 0.14
+		else:
+			# Modo ATTI: baixa retenção e deriva real pelo vento
+			accel = 1.6
+			target += ops.current_wind * 0.65
 		if not airborne and a.z <= 0.0:
 			target = Vector3.ZERO
 
+	if armed and not ops.battery_empty:
+		var apas_res := ops.apply_apas_brake(drone.position, target, mode)
+		target = apas_res.get("vel", target)
+		apas_braking = bool(apas_res.get("braking", false))
+
+	var was_airborne := airborne
+	var prev_vel_y := velocity.y
 	velocity = velocity.move_toward(target, accel * dt)
 	drone.position += velocity * dt
 	drone.position.y = clampf(drone.position.y, floor_y, MAX_ALT)
@@ -542,15 +793,25 @@ func _physics_process(dt: float) -> void:
 		airborne = drone.position.y > floor_y + 0.01
 	if drone.position.y >= MAX_ALT and velocity.y > 0:
 		velocity.y = 0
+
+	if was_airborne and not airborne:
+		var summary := ops.build_debrief(dist_home, absf(prev_vel_y))
+		_toast(summary)
+		if ops.critical_autoland:
+			armed = false
+			ops.critical_autoland = false
+
 	var tilt_x := 0.0 if (flight_pause or rth_active) else a.x
 	var tilt_y := 0.0 if (flight_pause or rth_active) else a.y
 	body.rotation.z = lerpf(body.rotation.z, -tilt_x * 0.22, minf(dt * 5, 1))
 	body.rotation.x = lerpf(body.rotation.x, -tilt_y * 0.22, minf(dt * 5, 1))
 	visuals.animate_rotors(dt, armed or airborne)
 	_update_camera(dt)
+
 	var views := ["EXTERNA", "FPV", "VLOS", "ORBITAL"]
 	var age := "—" if rc.last_fresh < 0 else "%d ms" % (Time.get_ticks_msec() - rc.last_fresh)
-	hud.update_display({
+	var max_obs_rth := ops.max_obstacle_height_along_path(drone.position, home_pos)
+	var snap := {
 		"scene": scene_name,
 		"source": source,
 		"mode": mode_names[mode],
@@ -566,24 +827,54 @@ func _physics_process(dt: float) -> void:
 		"fps": Engine.get_frames_per_second(),
 		"alt": drone.position.y - floor_y,
 		"speed": velocity.length(),
-		"distance": Vector2(drone.position.x - spawn.x, drone.position.z - spawn.z).length(),
+		"distance": dist_home,
 		"heading": fposmod(rad_to_deg(-heading), 360.0),
 		"gimbal_deg": gimbal_deg,
 		"zoom_factor": zoom_factor,
 		"flight_pause": flight_pause,
 		"rth_active": rth_active,
 		"rth_phase": rth_phase,
+		"rth_altitude_m": rth_altitude_m,
+		"rth_low_warning": max_obs_rth > 0.5 and rth_altitude_m < max_obs_rth + 1.5,
+		"rth_obstacle_h": max_obs_rth,
 		"recording": recording,
 		"record_elapsed": record_elapsed,
 		"focus_locked": focus_locked,
 		"photo_count": photo_count,
+		"photo_interval_s": ops.photo_interval_s,
+		"camera_mode": ops.camera_mode,
+		"sd_free_gb": ops.sd_free_gb,
+		"clips_count": ops.clips_count,
 		"photo_flash": photo_flash,
 		"toast": status_toast,
 		"stick_mode": stick_mode,
 		"c1_action": c1_action,
 		"c2_action": c2_action,
 		"csc_progress": csc_progress,
-	})
+		"battery_pct": ops.battery_pct,
+		"voltage": ops.voltage,
+		"rth_reserve_pct": ops.rth_reserve_pct,
+		"smart_rth_countdown": ops.smart_rth_countdown,
+		"critical_autoland": ops.critical_autoland,
+		"wind_level": ops.wind_level,
+		"wind_label": OpsSystems.WIND_LABELS[ops.wind_level],
+		"wind_speed_ms": ops.wind_speed_ms,
+		"wind_dir_deg": ops.wind_dir_deg,
+		"high_wind_warning": ops.high_wind_warning,
+		"gnss_enabled": ops.gnss_enabled,
+		"satellites": ops.satellites,
+		"signal_pct": ops.signal_pct,
+		"apas_enabled": ops.apas_enabled,
+		"apas_braking": apas_braking,
+		"prox": prox,
+		"drone_rel": Vector2(drone.position.x - home_pos.x, drone.position.z - home_pos.z),
+		"scenario": ops.scenario,
+		"mission_goal": ops.mission_goal,
+		"debrief": ops.debrief_text,
+		"collisions": ops.collisions,
+	}
+	hud.update_display(snap)
+	touch_ui.update_state(snap)
 
 func _update_camera(dt: float) -> void:
 	body.visible = view != 1

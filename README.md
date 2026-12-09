@@ -94,14 +94,20 @@ O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a brid
 - **Dials físicos**:
   - **Dial Esquerdo (`ABS_RY`)**: inclina o gimbal de `-90°` (nadir) até `+30°` (e move a câmera FPV).
   - **Dial Direito (`ABS_RZ`)**: controla o zoom da câmera (`1.0x` a `4.0x`).
-  - **Extremos dos Dials (`BTN 0..3`)**: configuráveis no Monitor Web para executar qualquer ação (`C1`/`C2`, câmera, foto, REC, RTH, Pause, etc.).
-- **Chave C / N / S**, **Flight Pause**, **RTH (Return-to-Home com altitude configurável)**, **Foco (AF)**, **Foto/Shutter (salva PNG em `~/Pictures/SIS-SIMULATOR/`)**, **Gravação (REC)** e **botões personalizáveis C1 / C2**: disponíveis no painel web, mapeáveis via `button_map.json` e com atalhos diretos no Flight Lab:
+  - **Extremos dos Dials (`BTN 0..3`)**: já vêm pré-mapeados no controle físico para **Home/RTH (`Dial L -`)**, **Foto (`Dial L +`)**, **Filmagem/REC (`Dial R -`)** e **Flight Pause (`Dial R +`)** (reconfiguráveis no Monitor Web).
+- **Controles na tela do Flight Lab e no Monitor Web**: botões clicáveis para **Foto**, **Filmagem (REC)**, **Modo Foto / Intervalo (`2s`/`5s`)**, **Home (RTH)**, **Set Home**, **Pause**, **Modo `C/N/S`**, **Cenários**, **Vento**, **GNSS/ATTI** e **APAS**.
+- **Chave C / N / S**, **Flight Pause**, **Home (RTH com altitude configurável + Set Home Point)**, **Foco (AF)**, **Foto/Shutter (PNG + JSON em `~/Pictures/SIS-SIMULATOR/`)**, **Gravação (REC + JSON de clipe)** e **botões personalizáveis C1 / C2**: disponíveis no painel web, na tela do simulador e por atalhos de teclado no Flight Lab:
   - `1` / `2`: alternar `RC 2` / `Teclado` (em solo) · `Espaço` ou `CSC`: armar/desarmar
-  - `M`: modo `CINE / NORMAL / SPORT` · `P`: Flight Pause · `H`: ativar/cancelar RTH
+  - `M`: modo `CINE / NORMAL / SPORT` · `P`: Flight Pause · `H`: ativar/cancelar Home (RTH) · `U`: Set Home Point
   - `C`: câmera (`EXTERNA / FPV / VLOS / ORBITAL`) · `G`: gimbal `0° / -90°` · `[` / `]`: inclinar gimbal · `-` / `=`: zoom
-  - `F`: travar foco AF · `K`: tirar foto · `V`: iniciar/parar gravação · `F2` / `F3`: acionar `C1` / `C2` · `F1`: diagnóstico HUD · `R`: reiniciar
+  - `F`: travar foco AF · `K`: tirar foto · `V`: iniciar/parar filmagem · `I`: alternar intervalo de foto (`Única / 2s / 5s`)
+  - `N`: próximo cenário de desafio · `B`: vento (`0 / 4 / 8 / 12 m/s`) · `T`: alternar GNSS/ATTI · `O`: alternar APAS · `X`: simular perda de sinal O4
+  - `F2` / `F3`: acionar `C1` / `C2` · `F1`: diagnóstico HUD · `R`: reiniciar
+- **Desafios operacionais do dia a dia**:
+  - 6 cenários práticos: `Livre`, `Inspeção & Foto` (Torre 14 m e postes/cabos aéreos), `Vento Forte + RTH` (12 m/s + rajadas), `Falha GNSS (ATTI)` (sem freio automático + deriva), `Bateria Crítica` (Smart RTH regressivo e pouso automático <= 10%) e `VLOS Nose-In` (comandos espelhados + radar Home).
+  - Obstáculos com colisão real, sensores de proximidade/freio **APAS** (desligados no modo `SPORT`) e alerta de obstáculo mais alto que a altitude de RTH.
 - **Calibração fina ao vivo**: ajuste de *deadzone* e inversão por canal direto no Monitor Web (`/api/calibration`), com opção de salvar em `~/.config/rc2-joystick/calibration.json`.
-- **Sonda passiva segura (`--probe`)**: como o pacote DUML `06/01` expõe apenas os 6 eixos analógicos, execute `sis-simulator --probe -- --write-map` com o RC 2 plugado para inspecionar pacotes passivos e gerar `~/.config/rc2-joystick/button_map.json` sem enviar comandos não verificados ao controle.
+- **Sonda passiva segura (`--probe`)**: como o pacote DUML `06/01` expõe apenas os 6 eixos analógicos, execute `sis-simulator --probe -- --sim --write-map` com o RC 2 plugado para inspecionar pacotes passivos e gerar `~/.config/rc2-joystick/button_map.json`.
 
 ## Integração com `dji-rc2-linux-joystick`
 

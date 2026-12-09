@@ -164,10 +164,11 @@
         </div>
 
         <div class="rc2-group">
-          <span class="group-label">Segurança e Retorno</span>
+          <span class="group-label">Segurança e Retorno (Home)</span>
           <div class="btn-row">
             <button type="button" class="ctrl-btn warn" id="btn-flight-pause">Flight Pause</button>
             <button type="button" class="ctrl-btn accent" id="btn-rth">RTH (Home)</button>
+            <button type="button" class="ctrl-btn" id="btn-set-home">Set Home</button>
             <label class="inline-field">
               <span>Alt. RTH (m)</span>
               <input type="number" id="input-rth-alt" min="5" max="120" step="1" value="20">
@@ -176,14 +177,23 @@
         </div>
 
         <div class="rc2-group">
-          <span class="group-label">Câmera (Foco · Obturador · Gravação)</span>
+          <span class="group-label">Câmera (Foto · Filmagem · Intervalo)</span>
           <div class="btn-row">
+            <button type="button" class="ctrl-btn" id="btn-cam-mode">Modo: Foto</button>
             <button type="button" class="ctrl-btn" id="btn-focus">Foco (AF)</button>
             <button type="button" class="ctrl-btn" id="btn-shutter">Foto (<span id="photo-count">0</span>)</button>
             <button type="button" class="ctrl-btn rec" id="btn-record">
               <span class="rec-dot"></span>
               <span id="record-label">Gravar REC</span>
             </button>
+            <label class="inline-field">
+              <span>Intervalo</span>
+              <select id="select-photo-interval" aria-label="Intervalo de foto">
+                <option value="0">Única</option>
+                <option value="2">2 s</option>
+                <option value="5">5 s</option>
+              </select>
+            </label>
           </div>
         </div>
 
@@ -213,6 +223,61 @@
       </div>
     </section>
 
+    <section class="card ops-challenges-card">
+      <div class="card-head">
+        <h2>Desafios do Operador (Treino Diário)</h2>
+        <span class="axis-tag" id="ops-scenario-tag">Cenário ativo: LIVRE</span>
+      </div>
+
+      <div class="ops-grid">
+        <div class="rc2-group rc2-group-wide">
+          <span class="group-label">Cenários Operacionais</span>
+          <div class="scenario-grid" role="group" aria-label="Cenários de treinamento">
+            <button type="button" class="seg-btn" data-scenario="LIVRE">Livre</button>
+            <button type="button" class="seg-btn" data-scenario="INSPECAO_FOTO">Inspeção &amp; Foto</button>
+            <button type="button" class="seg-btn" data-scenario="VENTO_RTH">Vento Forte + RTH</button>
+            <button type="button" class="seg-btn" data-scenario="FALHA_GNSS">Falha GNSS (ATTI)</button>
+            <button type="button" class="seg-btn" data-scenario="BATERIA_CRITICA">Bateria Crítica</button>
+            <button type="button" class="seg-btn" data-scenario="VLOS_NOSE_IN">VLOS Nose-In</button>
+          </div>
+        </div>
+
+        <div class="rc2-group">
+          <span class="group-label">Vento &amp; Rajadas</span>
+          <div class="btn-row">
+            <select id="select-wind-level" aria-label="Intensidade do vento">
+              <option value="0">Calmo (0 m/s)</option>
+              <option value="1">Brisa (4 m/s)</option>
+              <option value="2">Moderado (8 m/s)</option>
+              <option value="3">Forte (12 m/s)</option>
+            </select>
+            <label class="inline-field">
+              <span>Direção (°)</span>
+              <input type="number" id="input-wind-dir" min="0" max="359" step="15" value="45">
+            </label>
+          </div>
+        </div>
+
+        <div class="rc2-group">
+          <span class="group-label">Sistemas &amp; Contingências</span>
+          <div class="btn-row">
+            <button type="button" class="ctrl-btn ok active" id="btn-toggle-gnss">GNSS: ON</button>
+            <button type="button" class="ctrl-btn ok active" id="btn-toggle-apas">APAS: ON</button>
+            <label class="inline-field">
+              <span>Failsafe</span>
+              <select id="select-failsafe-action" aria-label="Ação de failsafe">
+                <option value="RTH">RTH</option>
+                <option value="HOVER">Hover</option>
+                <option value="LAND">Pousar</option>
+              </select>
+            </label>
+            <button type="button" class="ctrl-btn warn" id="btn-inject-signal-loss">Perda Sinal O4</button>
+            <button type="button" class="ctrl-btn warn" id="btn-low-battery">Bateria 24%</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="rc2-two-col">
       <article class="card rc2-config-card">
         <div class="card-head">
@@ -231,9 +296,9 @@
 
         <div class="config-block">
           <div class="block-head">
-            <span class="group-label">Atalhos nos extremos dos Dials (BTN 0..3)</span>
+            <span class="group-label">Atalhos nos extremos dos Dials (Padrão: Home · Foto · Filmagem · Pause)</span>
             <div class="btn-row-compact">
-              <button type="button" class="mini-btn" id="btn-dial-preset">Preset rápido</button>
+              <button type="button" class="mini-btn" id="btn-dial-preset">Padrão Op.</button>
               <button type="button" class="mini-btn" id="btn-dial-clear">Limpar</button>
             </div>
           </div>

@@ -58,6 +58,48 @@ func _format_rec(seconds: float) -> String:
 	var total := maxi(0, int(seconds))
 	return "%02d:%02d" % [int(total / 60), total % 60]
 
+func _draw_radar(origin: Vector2, radius: float) -> void:
+	_panel(Rect2(origin.x - radius - 10.0, origin.y - radius - 10.0, radius * 2.0 + 20.0, radius * 2.0 + 28.0))
+	draw_circle(origin, radius, Color("10202b"))
+	draw_arc(origin, radius, 0, TAU, 48, Color("3b5769"), 1.2, true)
+	draw_arc(origin, radius * 0.5, 0, TAU, 36, Color("243947"), 1.0, true)
+	# Home marker in center
+	_text(origin + Vector2(-4, 4), "H", 11, AMBER)
+	# Relative drone position (scale: 120m -> radius)
+	var rel: Vector2 = data.get("drone_rel", Vector2.ZERO)
+	var scaled := Vector2(rel.x, rel.y) / 100.0 * (radius - 6.0)
+	if scaled.length() > radius - 6.0:
+		scaled = scaled.normalized() * (radius - 6.0)
+	var dp := origin + scaled
+	var h_rad := deg_to_rad(float(data.get("heading", 0.0)))
+	var dir := Vector2(sin(h_rad), -cos(h_rad))
+	draw_circle(dp, 4.5, CYAN)
+	draw_line(dp, dp + dir * 11.0, CYAN, 2.0)
+	# Wind indicator arrow
+	var wspd := float(data.get("wind_speed_ms", 0.0))
+	if wspd > 0.3:
+		var wrad := deg_to_rad(float(data.get("wind_dir_deg", 0.0)))
+		var wdir := Vector2(sin(wrad), -cos(wrad))
+		var w0 := origin + Vector2(radius - 14.0, -radius + 14.0)
+		draw_line(w0 - wdir * 7.0, w0 + wdir * 7.0, AMBER, 1.5)
+	_text(Vector2(origin.x - radius - 2.0, origin.y + radius + 12.0), "RADAR HOME / VLOS", 9, MUTED)
+
+func _draw_proximity_arcs(w: float, h: float, prox: Dictionary) -> void:
+	var c := Vector2(w * 0.5, h * 0.5)
+	var dirs := [
+		["front", -PI * 0.75, -PI * 0.25, Vector2(0, -108)],
+		["right", -PI * 0.25, PI * 0.25, Vector2(118, 4)],
+		["back", PI * 0.25, PI * 0.75, Vector2(0, 122)],
+		["left", PI * 0.75, PI * 1.25, Vector2(-148, 4)],
+	]
+	for item in dirs:
+		var d := float(prox.get(item[0], 99.9))
+		if d > 6.0:
+			continue
+		var col := RED if d < 2.5 else AMBER
+		draw_arc(c, 92.0, float(item[1]), float(item[2]), 18, col, 3.5, true)
+		_text(c + item[3], "%.1fm" % d, 12, col)
+
 func _draw() -> void:
 	if data.is_empty():
 		return
@@ -76,6 +118,11 @@ func _draw() -> void:
 	var zoom_factor: float = float(data.get("zoom_factor", 1.0))
 	var gimbal_deg: float = float(data.get("gimbal_deg", -7.0))
 	var photo_flash: float = float(data.get("photo_flash", 0.0))
+	var bat_pct: float = float(data.get("battery_pct", 100.0))
+	var gnss_on: bool = bool(data.get("gnss_enabled", true))
+	var sig_pct: float = float(data.get("signal_pct", 100.0))
+	var apas_on: bool = bool(data.get("apas_enabled", true))
+	var mode_str := str(data.get("mode", "NORMAL"))
 
 	if photo_flash > 0.01:
 		draw_rect(Rect2(0, 0, w, h), Color(1.0, 1.0, 1.0, photo_flash * 0.25), true)
@@ -84,33 +131,49 @@ func _draw() -> void:
 	var link := "RC 2 LIVE" if live else ("RC 2 STALE" if valid else "RC 2 INDISPONÍVEL")
 	_panel(Rect2(16, 16, w - 32, 66))
 	_text(Vector2(32, 42), "SIS / SIMULATOR", 21)
-	_text(Vector2(32, 64), "FLIGHT LAB  •  RC 2 FULL", 11, CYAN)
-	_text(Vector2(265, 42), str(data.get("scene", "")), 15, INK, maxf(80, w - 760))
-	_text(Vector2(265, 64), "SIMULAÇÃO  /  " + str(data.get("camera", "")) + "  •  ZOOM %.1fx" % zoom_factor, 12, MUTED)
+	_text(Vector2(32, 64), "FLIGHT LAB  •  %s" % str(data.get("scenario", "LIVRE")), 11, CYAN)
+	_text(Vector2(248, 42), str(data.get("scene", "")), 14, INK, maxf(80, w - 880))
+	_text(Vector2(248, 64), "%s  •  ZOOM %.1fx  •  SD %.1fGB" % [str(data.get("camera", "")), zoom_factor, float(data.get("sd_free_gb", 64.0))], 11, MUTED)
 
-	var badge_x := w - 585.0
+	# Systems strip (Battery, GNSS, Signal O4, Wind, APAS)
+	var bat_col := RED if bat_pct <= 15.0 else (AMBER if bat_pct <= 28.0 else GREEN)
+	var sx := w - 670.0
+	_text(Vector2(sx, 42), "BAT %3.0f%% (%.1fV)" % [bat_pct, float(data.get("voltage", 16.8))], 13, bat_col)
+	var gnss_txt := "GNSS %d" % int(data.get("satellites", 18)) if gnss_on else "ATTI (SEM GNSS)"
+	_text(Vector2(sx + 132.0, 42), gnss_txt, 12, GREEN if gnss_on else AMBER)
+	_text(Vector2(sx, 64), "O4 %3.0f%%  •  VENTO %.1f m/s" % [sig_pct, float(data.get("wind_speed_ms", 0.0))], 11, RED if sig_pct <= 5.0 else MUTED)
+	var apas_txt := "APAS OFF (SPORT)" if mode_str == "SPORT" else ("APAS ON" if apas_on else "APAS OFF")
+	_text(Vector2(sx + 165.0, 64), apas_txt, 11, AMBER if (not apas_on or mode_str == "SPORT") else GREEN)
+
 	if recording:
-		draw_circle(Vector2(badge_x, 37), 5, RED)
-		_text(Vector2(badge_x + 10, 42), "REC " + _format_rec(float(data.get("record_elapsed", 0.0))), 12, RED)
-	if rth_active:
-		_text(Vector2(badge_x, 64), "RTH (" + str(data.get("rth_phase", "ACTIVE")) + ")", 12, AMBER)
+		draw_circle(Vector2(w - 454, 37), 5, RED)
+		_text(Vector2(w - 444, 42), "REC " + _format_rec(float(data.get("record_elapsed", 0.0))), 12, RED)
+	elif rth_active:
+		_text(Vector2(w - 454, 42), "RTH (" + str(data.get("rth_phase", "")) + ")", 12, AMBER)
 	elif flight_pause:
-		_text(Vector2(badge_x, 64), "FLIGHT PAUSE", 12, AMBER)
+		_text(Vector2(w - 454, 42), "PAUSE", 12, AMBER)
 	elif focus_locked:
-		_text(Vector2(badge_x, 64), "AF LOCK", 12, GREEN)
+		_text(Vector2(w - 454, 42), "AF LOCK", 12, GREEN)
 
-	_text(Vector2(w - 430, 43), str(data.get("source", "")) + "  /  " + str(data.get("mode", "")), 16)
-	_text(Vector2(w - 430, 64), "GIMBAL %.0f°  •  FOTOS %d" % [gimbal_deg, int(data.get("photo_count", 0))], 11, MUTED)
-	draw_circle(Vector2(w - 207, 37), 5, link_color)
-	_text(Vector2(w - 194, 42), link, 13, link_color)
-	_text(Vector2(w - 194, 64), "ARMADO" if armed else ("HOLD" if airborne else "DESARMADO"), 12, GREEN if armed else AMBER)
+	_text(Vector2(w - 360, 43), str(data.get("source", "")) + " / " + mode_str, 15)
+	_text(Vector2(w - 360, 64), "GIMB %.0f° • FOTOS %d • CLIPS %d" % [gimbal_deg, int(data.get("photo_count", 0)), int(data.get("clips_count", 0))], 11, MUTED)
+	draw_circle(Vector2(w - 196, 37), 5, link_color)
+	_text(Vector2(w - 184, 42), link, 13, link_color)
+	_text(Vector2(w - 184, 64), "ARMADO" if armed else ("HOLD" if airborne else "DESARMADO"), 12, GREEN if armed else AMBER)
 
+	# Flight telemetry card
 	_panel(Rect2(16, 96, 276, 167))
 	_metric(Vector2(32, 120), "ALTITUDE LOCAL", "%.1f" % float(data.get("alt", 0)), "m  /  referência local")
 	_metric(Vector2(162, 120), "VELOCIDADE", "%.1f" % float(data.get("speed", 0)), "m/s")
 	draw_line(Vector2(32, 178), Vector2(274, 178), Color("324b5c"))
 	_metric(Vector2(32, 198), "DISTÂNCIA HOME", "%.1f" % float(data.get("distance", 0)), "m")
 	_metric(Vector2(162, 198), "RUMO LOCAL", "%03d°" % int(data.get("heading", 0)), "0 = -Z")
+
+	# Mission goal strip under telemetry card
+	var goal := str(data.get("mission_goal", ""))
+	if not goal.is_empty():
+		_panel(Rect2(16, 270, 310, 36))
+		_text(Vector2(26, 293), goal, 11, CYAN, 290)
 
 	var center := Vector2(w / 2, 112)
 	var heading: float = data.get("heading", 0.0)
@@ -127,11 +190,16 @@ func _draw() -> void:
 		draw_line(cross + Vector2(5, 0), cross + Vector2(24, 0), INK, 1.5)
 		draw_line(cross - Vector2(0, 12), cross + Vector2(0, 12), INK, 1.0)
 
-	# Gimbal pitch vertical scale on left/center-right
+	# Proximity sensor arcs
+	var prox_dict: Dictionary = data.get("prox", {})
+	if not prox_dict.is_empty():
+		_draw_proximity_arcs(w, h, prox_dict)
+
+	# Gimbal pitch vertical scale
 	var g_x := 36.0
-	var g_top := h * 0.42
-	var g_height := 140.0
-	_panel(Rect2(16, g_top - 22, 68, g_height + 46))
+	var g_top := h * 0.48
+	var g_height := 118.0
+	_panel(Rect2(16, g_top - 22, 68, g_height + 42))
 	_text(Vector2(24, g_top - 4), "GIMB", 10, CYAN)
 	draw_line(Vector2(g_x, g_top + 6), Vector2(g_x, g_top + g_height), Color("4b697b"), 2.0)
 	var g_ratio := clampf((30.0 - gimbal_deg) / 120.0, 0.0, 1.0)
@@ -139,10 +207,40 @@ func _draw() -> void:
 	draw_circle(Vector2(g_x, g_y), 5.0, CYAN)
 	_text(Vector2(g_x + 10, g_y + 4), "%+.0f°" % gimbal_deg, 11, INK)
 
+	# Bottom-left Attitude / Home Radar
+	_draw_radar(Vector2(76.0, h - 134.0), 46.0)
+
+	# Operational Alerts / Warnings
+	var warn_msg := ""
+	var warn_col := AMBER
+	var smart_cd := float(data.get("smart_rth_countdown", -1.0))
+	if bool(data.get("critical_autoland", false)):
+		warn_msg = "BATERIA CRÍTICA <= 10% • POUSO AUTOMÁTICO EM CURSO (MOVA STICKS PARA DESVIAR)"
+		warn_col = RED
+	elif sig_pct <= 0.5:
+		warn_msg = "PERDA DE SINAL O4 • FAILSAFE EXECUTANDO"
+		warn_col = RED
+	elif smart_cd > 0.0:
+		warn_msg = "SMART RTH EM %.0fs • BATERIA BAIXA (PRESSIONE H OU P PARA CANCELAR)" % ceilf(smart_cd)
+		warn_col = AMBER
+	elif bool(data.get("rth_low_warning", false)):
+		warn_msg = "ATENÇÃO RTH: ALTITUDE RTH (%.0fm) MENOR QUE OBSTÁCULO (%.0fm)" % [float(data.get("rth_altitude_m", 20.0)), float(data.get("rth_obstacle_h", 14.0))]
+		warn_col = RED
+	elif bool(data.get("apas_braking", false)):
+		warn_msg = "APAS ATIVO • FREIO ANTI-COLISÃO (%s)" % str(prox_dict.get("nearest_name", "OBSTÁCULO"))
+		warn_col = AMBER
+	elif bool(data.get("high_wind_warning", false)):
+		warn_msg = "ALERTA DE VENTO FORTE (%.1f m/s) • RESERVA RTH %.0f%%" % [float(data.get("wind_speed_ms", 0.0)), float(data.get("rth_reserve_pct", 18.0))]
+		warn_col = AMBER
+
+	if not warn_msg.is_empty():
+		_panel(Rect2(w / 2 - 280, 144, 560, 30), warn_col)
+		_text(Vector2(w / 2 - 266, 164), warn_msg, 12, warn_col, 532)
+
 	var toast := str(data.get("toast", ""))
 	if not toast.is_empty():
-		_panel(Rect2(w / 2 - 190, 146, 380, 32), CYAN)
-		_text(Vector2(w / 2 - 174, 167), toast, 13, CYAN, 348)
+		_panel(Rect2(w / 2 - 195, 180, 390, 30), CYAN)
+		_text(Vector2(w / 2 - 180, 200), toast, 12, CYAN, 360)
 
 	var message := "CONTROLE ATIVO" if armed else ("HOLD • centralize e rearme" if airborne else "ESPAÇO ou CSC • armar com sticks neutros")
 	if rth_active:
@@ -151,6 +249,8 @@ func _draw() -> void:
 		message = "FLIGHT PAUSE • freio ativo (P ou mova sticks para retomar)"
 	elif str(data.get("source", "")) == "RC2" and not live:
 		message = "RC 2 sem amostra válida • verifique a bridge e o modo full"
+	elif not str(data.get("debrief", "")).is_empty() and not airborne:
+		message = str(data.get("debrief", ""))
 	_panel(Rect2(w / 2 - 270, h - 104, 540, 36))
 	_text(Vector2(w / 2 - 254, h - 81), message, 13, GREEN if armed and not rth_active and not flight_pause else AMBER, 508)
 
@@ -175,8 +275,8 @@ func _draw() -> void:
 	_panel(Rect2(16, h - 56, w - 32, 40))
 	_text(
 		Vector2(28, h - 31),
-		"1 RC2  2 Teclado  Espaço/CSC Armar  C Câm  M Modo  P Pause  H RTH  G/[ / ] Gimbal  -/= Zoom  K Foto  V REC  F AF  F2/F3 C1/C2  R Reset  F1 Diag",
-		12,
+		"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  I Int  N Desaf  B Vento  T GNSS  O APAS  X Sinal  R Reset  F1 Diag",
+		11,
 		INK,
 		w - 56
 	)

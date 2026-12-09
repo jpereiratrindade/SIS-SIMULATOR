@@ -342,6 +342,82 @@ class RC2FullFeaturesTests(unittest.TestCase):
         self.assertIn("flight_mode", ctrls)
         self.assertEqual(ctrls["flight_mode"]["values"], {"0": "CINE", "2": "SPORT"})
 
+    def test_default_dial_bindings_and_ops_challenges_endpoints(self):
+        engine = rc2_compat.load_engine()
+        cal = engine.rc2_joystick.load_calibration(Path("/nonexistent"))
+        with tempfile.TemporaryDirectory() as tmp:
+            features = rc2_features.RC2FeatureController(prefs_path=Path(tmp) / "prefs.json")
+            self.assertEqual(
+                features.dial_bindings,
+                {
+                    "dial_l_neg": "toggle_rth",
+                    "dial_l_pos": "take_photo",
+                    "dial_r_neg": "toggle_record",
+                    "dial_r_pos": "flight_pause",
+                },
+            )
+            state = bridge.BridgeState(
+                engine=engine,
+                cal=cal,
+                nodes=["/dev/input/event99"],
+                target_rate=100,
+                throttle_half=False,
+                config_path=Path(tmp) / "cal.json",
+                features=features,
+            )
+            srv = server.start_web_server(state, "127.0.0.1", 0)
+            try:
+                code, res = self._post_json(
+                    srv.url + "/api/rc2/control",
+                    {
+                        "action": "set_home",
+                        "camera_mode": "VIDEO",
+                        "photo_interval_s": 2,
+                        "scenario": "VENTO_RTH",
+                        "wind_level": 3,
+                        "wind_dir_deg": 270,
+                        "gnss_enabled": False,
+                        "apas_enabled": False,
+                        "failsafe_action": "LAND",
+                        "battery_override_pct": 24,
+                    },
+                )
+                self.assertEqual(code, 200)
+                rc2 = res["rc2"]
+                self.assertEqual(rc2["set_home_seq"], 1)
+                self.assertEqual(rc2["camera_mode"], "VIDEO")
+                self.assertEqual(rc2["photo_interval_s"], 2)
+                self.assertEqual(rc2["scenario"], "VENTO_RTH")
+                self.assertEqual(rc2["wind_level"], 3)
+                self.assertEqual(rc2["wind_dir_deg"], 270.0)
+                self.assertFalse(rc2["gnss_enabled"])
+                self.assertFalse(rc2["apas_enabled"])
+                self.assertEqual(rc2["failsafe_action"], "LAND")
+                self.assertEqual(rc2["battery_override_pct"], 24.0)
+
+                code_sig, res_sig = self._post_json(
+                    srv.url + "/api/rc2/control",
+                    {"action": "inject_signal_loss"},
+                )
+                self.assertEqual(code_sig, 200)
+                self.assertEqual(res_sig["rc2"]["signal_loss_seq"], 1)
+
+                for bad_payload in (
+                    {"scenario": "UNKNOWN"},
+                    {"wind_level": 7},
+                    {"photo_interval_s": 10},
+                    {"failsafe_action": "DROP"},
+                    {"battery_override_pct": 150},
+                ):
+                    bad_code, _ = self._post_json(srv.url + "/api/rc2/control", bad_payload)
+                    self.assertEqual(bad_code, 400)
+            finally:
+                srv.stop()
+
+        parsed = rc2_probe.build_parser().parse_args(["--sim", "--passive-seconds", "1"])
+        self.assertTrue(parsed.sim)
+        self.assertEqual(parsed.passive_seconds, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
