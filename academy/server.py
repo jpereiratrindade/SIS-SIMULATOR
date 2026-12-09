@@ -109,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
                 "status": "ok",
                 "mode": "local-demo",
                 "operation_mode": fstate["operation_mode"],
-                "version": "SESSION-EXP00-A",
+                "version": "GAME-EXP01-A",
                 "contract_version": fstate["contract_version"],
                 "world_id": fstate["world_id"],
                 "experience_id": fstate["experience_id"],

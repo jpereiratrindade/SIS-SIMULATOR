@@ -430,7 +430,7 @@ def _get_flight_state(db):
 
     return {
         "status": "ok",
-        "version": "SESSION-EXP00-A",
+        "version": "GAME-EXP01-A",
         "operation_mode": mode,
         "operation_mode_label": MODE_LABELS.get(mode, "LOCAL"),
         "game_time_limit_s": time_limit,
@@ -803,12 +803,14 @@ def apply(path, action, form):
             if chosen_mode not in e_obj["allowed_modes"]:
                 raise ValueError("Modo não permitido para esta experiência.")
             _set_mode(db, chosen_mode)
+            pilot_alias = optional_text(form.get("pilot_alias", ""), max_len=24)
             _set_flight_mission(
                 db,
                 e_obj["scenario"],
                 title=e_obj["title"],
                 goal=e_obj.get("summary") or MISSIONS_BY_CODE[e_obj["scenario"]]["summary"],
                 course_title="Arena Game SISTER" if chosen_mode == "game" else "",
+                student_alias=pilot_alias,
                 world_id=e_obj["world_id"],
                 experience_id=e_obj["experience_id"],
                 duration_s=e_obj["duration_s"],

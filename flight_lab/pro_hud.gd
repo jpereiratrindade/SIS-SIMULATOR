@@ -277,8 +277,27 @@ func _draw() -> void:
 		warn_col = AMBER
 
 	var g_hud: Dictionary = data.get("game", {})
+	var m_hud: Dictionary = data.get("mission", {})
 	var game_active := bool(g_hud.get("active", false))
-	if game_active:
+	var mission_active := bool(m_hud.get("active", false))
+	var banner_active := game_active or mission_active
+	if mission_active:
+		var m_fin := bool(m_hud.get("finished", false))
+		var m_timeout := bool(m_hud.get("timed_out", false))
+		var m_col := AMBER if m_fin else GREEN
+		var m_text := ""
+		if m_timeout:
+			m_text = "TEMPO ESGOTADO  •  %d PTS (%s)  •  POUSE EM SEGURANÇA" % [int(m_hud.get("score", 0)), str(m_hud.get("medal", "CONCLUÍDO"))]
+		elif m_fin:
+			m_text = "MISSÃO CONCLUÍDA  •  MEDALHA %s  •  %d PTS (R p/ jogar novamente)" % [str(m_hud.get("medal", "CONCLUÍDO")), int(m_hud.get("score", 0))]
+		else:
+			var done_n := int(m_hud.get("done_count", 0))
+			var tot_n := int(m_hud.get("total_count", 0))
+			var m_suffix := "VOLTE AO HOME PAD!" if bool(m_hud.get("all_targets_done", false)) else "OBJETIVOS %d/%d" % [done_n, tot_n]
+			m_text = "MISSÃO  •  SCORE %d  •  %s  •  %s" % [int(m_hud.get("score", 0)), m_suffix, _format_rec(float(m_hud.get("time_left_s", 180.0)))]
+		_panel(Rect2(w / 2 - 245, 140, 490, 32), m_col)
+		_text(Vector2(w / 2 - 230, 161), m_text, 12, m_col, 460)
+	elif game_active:
 		var g_fin := bool(g_hud.get("finished", false))
 		var g_timeout := bool(g_hud.get("timed_out", false))
 		var g_unlim := bool(g_hud.get("unlimited_time", false))
@@ -299,12 +318,12 @@ func _draw() -> void:
 		_panel(Rect2(w / 2 - 245, 140, 490, 32), g_col)
 		_text(Vector2(w / 2 - 230, 161), g_text, 12, g_col, 460)
 
-	var alert_y := 178.0 if game_active else 144.0
+	var alert_y := 178.0 if banner_active else 144.0
 	if not warn_msg.is_empty():
 		_panel(Rect2(w / 2 - 280, alert_y, 560, 30), warn_col)
 		_text(Vector2(w / 2 - 266, alert_y + 20.0), warn_msg, 12, warn_col, 532)
 
-	var toast_y := 214.0 if game_active else 180.0
+	var toast_y := 214.0 if banner_active else 180.0
 	var toast := str(data.get("toast", ""))
 	if not toast.is_empty():
 		_panel(Rect2(w / 2 - 195, toast_y, 390, 30), CYAN)

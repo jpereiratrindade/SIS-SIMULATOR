@@ -56,6 +56,7 @@ class IntegrationTest(unittest.TestCase):
             "flight_lab/worlds/pampa/world.gd",
             "flight_lab/worlds/farm/world.gd",
             "flight_lab/onboard_camera.gd",
+            "flight_lab/mission_runtime.gd",
             "flight_lab/catalog/worlds.json",
             "flight_lab/catalog/experiences.json",
             "gui/server.py",
@@ -66,7 +67,7 @@ class IntegrationTest(unittest.TestCase):
 
     def test_loopback_roundtrip_modes_telemetry_and_copilot(self):
         health = self._get_json("/health")
-        self.assertEqual(health["version"], "SESSION-EXP00-A")
+        self.assertEqual(health["version"], "GAME-EXP01-A")
         self.assertEqual(health["contract_version"], 2)
         self.assertTrue(health["flight_sync"])
         self.assertTrue(health["copilot"])

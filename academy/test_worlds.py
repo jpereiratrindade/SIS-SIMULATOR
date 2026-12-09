@@ -99,11 +99,10 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
         self.assertEqual(st2["operation_mode"], "demo")
         self.assertNotEqual(st2["command_id"], st1["command_id"])
 
-        # Unimplemented / unknown worlds & planned experiences must return 400 and preserve current state
+        # Unimplemented / unknown worlds & experiences must return 400 and preserve current state
         for action, field, val in [
             ("launch_world", "world_id", "CAMPUS"),
             ("launch_world", "world_id", "NO_SUCH_WORLD"),
-            ("launch_experience", "experience_id", "PAMPA-GAME-001"),
             ("launch_experience", "experience_id", "NO_SUCH_EXP"),
         ]:
             with self.assertRaises(HTTPError) as err:
@@ -208,3 +207,57 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
             worlds_html = r.read().decode("utf-8")
         for wid in ("LEGACY", "ARENA", "PAMPA", "FARM"):
             self.assertIn(wid, worlds_html)
+
+    def test_pampa_and_farm_game_missions_and_ranking(self):
+        cat = worlds.load_catalog()
+        for eid in ("PAMPA-GAME-001", "FARM-GAME-001"):
+            self.assertTrue(cat["experiences_by_id"][eid]["playable"], eid)
+
+        # Synthetic planned / unsatisfied capability experience must stay unplayable
+        planned_exp = dict(cat["experiences_by_id"]["PAMPA-GAME-001"], status="planned")
+        synth = worlds.validate_catalog(
+            {"schema_version": "1.0", "worlds": [dict(cat["worlds_by_id"]["PAMPA"])]},
+            {"schema_version": "1.0", "experiences": [planned_exp]},
+        )
+        self.assertFalse(synth["experiences_by_id"]["PAMPA-GAME-001"]["playable"])
+
+        # Launch PAMPA-GAME-001 and FARM-GAME-001 with opt-in pilot alias
+        self._post("launch_experience", experience_id="PAMPA-GAME-001", mode="game", pilot_alias="Piloto Pampa", next="/game")
+        st_p = self._get_json("/api/flight-state")
+        self.assertEqual(st_p["world_id"], "PAMPA")
+        self.assertEqual(st_p["experience_id"], "PAMPA-GAME-001")
+        self.assertEqual(st_p["student_alias"], "Piloto Pampa")
+
+        self._post("launch_experience", experience_id="FARM-GAME-001", mode="game", pilot_alias="Piloto Fazenda", next="/game")
+        st_f = self._get_json("/api/flight-state")
+        self.assertEqual(st_f["world_id"], "FARM")
+        self.assertEqual(st_f["experience_id"], "FARM-GAME-001")
+
+        # Post completed results for both distinct experiences -> grouped separately in ranking
+        for sid, eid, alias, pts in [
+            (st_p["session_id"], "PAMPA-GAME-001", "Piloto Pampa", 1000),
+            (st_f["session_id"], "FARM-GAME-001", "Piloto Fazenda", 750),
+        ]:
+            req = Request(
+                self.base + "/api/flight-result",
+                data=json.dumps({
+                    "session_id": sid,
+                    "final_state": "completed",
+                    "flight_time_s": 55.0,
+                    "experience_id": eid,
+                    "pilot_alias": alias,
+                    "score": pts,
+                    "medal": "OURO" if pts == 1000 else "PRATA",
+                }).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-SIS-Service-Token": self.server.service_token},
+            )
+            with self.opener.open(req, timeout=3) as r:
+                self.assertEqual(json.loads(r.read().decode("utf-8"))["status"], "ok")
+
+        with self.opener.open(self.base + "/game", timeout=3) as r:
+            game_html = r.read().decode("utf-8")
+        self.assertIn("PAMPA-GAME-001", game_html)
+        self.assertIn("FARM-GAME-001", game_html)
+        self.assertIn("Ranking local por experiência e revisão", game_html)
+        self.assertIn("Piloto Pampa", game_html)
+        self.assertIn("Piloto Fazenda", game_html)

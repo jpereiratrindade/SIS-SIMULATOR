@@ -789,24 +789,28 @@ def render_game(data, token, monitor_url):
         eid = e["experience_id"]
         badge_cls, diff_lbl = diff_meta.get(e.get("difficulty", "basic"), ("accent", e.get("difficulty", "")))
         n_cps = len(e.get("checkpoints", []))
+        n_objs = len(e.get("objectives", []))
         dur_s = int(e.get("duration_s", 120))
         wind_lv = int((e.get("environment") or {}).get("wind_level", 0))
         is_live = op_mode == "game" and active_eid == eid
+        goal_meta = f'<strong>Portais:</strong> {n_cps}' if n_cps else f'<strong>Objetivos:</strong> {n_objs}'
         exp_cards.append(
             '<article class="card">'
             f'<div class="card-head"><h2>{esc(e["title"])}</h2>'
             f'<span class="pill {badge_cls}">{esc(diff_lbl)}</span></div>'
             f'<p class="muted">{esc(e.get("summary", ""))}</p>'
             '<div class="mission-meta">'
-            f'<div><strong>Mundo:</strong> <code>{esc(e["world_id"])}</code> · <strong>Portais:</strong> {n_cps} · <strong>Tempo:</strong> {"Sem limite" if dur_s == 0 else f"{dur_s}s"}</div>'
-            f'<div><strong>Vento:</strong> {esc(wind_names.get(wind_lv, str(wind_lv)))} · <strong>ID:</strong> <code>{esc(eid)}</code>'
+            f'<div><strong>Mundo:</strong> <code>{esc(e["world_id"])}</code> · {goal_meta} · <strong>Tempo:</strong> {"Sem limite" if dur_s == 0 else f"{dur_s}s"}</div>'
+            f'<div><strong>Vento:</strong> {esc(wind_names.get(wind_lv, str(wind_lv)))} · <strong>ID:</strong> <code>{esc(eid)}</code> (rev {int(e["revision"])})'
             + (' · <span class="pill ok">Ativo agora</span>' if is_live else "")
             + "</div></div>"
             '<div class="action-row">'
             + form_box(
                 token,
                 "launch_experience",
-                hidden("mode", "game") + hidden("experience_id", eid),
+                hidden("mode", "game")
+                + hidden("experience_id", eid)
+                + text_field("pilot_alias", "Apelido no ranking local (opcional)", max_len=24, required=False, placeholder="Ex.: Piloto Anônimo"),
                 "Jogar no Flight Lab",
                 next_path="/game",
                 btn_class="btn primary",
@@ -862,10 +866,42 @@ def render_game(data, token, monitor_url):
             + "</div></article>"
         )
 
+    scores = data.get("game_scores", [])
+    grouped = {}
+    for sc in scores:
+        key = (sc["experience_id"], int(sc.get("experience_revision", 1)), sc.get("assist_profile", "normal_gnss"))
+        grouped.setdefault(key, []).append(sc)
+    ranking_blocks = []
+    for (g_eid, g_rev, g_assist), entries in grouped.items():
+        rows = "".join(
+            "<tr>"
+            f'<td class="mono">#{idx + 1}</td>'
+            f'<td>{esc(row["pilot_alias"])}</td>'
+            f'<td class="mono">{int(row["score"])}</td>'
+            f'<td class="mono">{float(row.get("duration_s", 0.0)):.1f}s</td>'
+            f'<td><span class="pill">{esc(row.get("medal") or "CONCLUÍDO")}</span></td>'
+            "</tr>"
+            for idx, row in enumerate(entries[:10])
+        )
+        ranking_blocks.append(
+            '<article class="card">'
+            f'<div class="card-head"><h3><code>{esc(g_eid)}</code> · rev {g_rev}</h3>'
+            f'<span class="pill accent">{esc(g_assist)}</span></div>'
+            '<div class="table-wrap"><table><thead><tr>'
+            "<th>Pos.</th><th>Piloto</th><th>Pontos</th><th>Tempo</th><th>Medalha</th>"
+            f'</tr></thead><tbody>{rows}</tbody></table></div>'
+            "</article>"
+        )
+    ranking_section = (
+        '<h2 style="margin:18px 0 10px">Ranking local por experiência e revisão (opt-in)</h2>'
+        + (f'<div class="grid-2">{"".join(ranking_blocks)}</div>' if ranking_blocks else '<section class="card"><p class="muted">Nenhuma pontuação concluída registrada ainda nesta estação.</p></section>')
+    )
+
     return (
         rules_card
-        + '<h2 style="margin:14px 0 10px">Circuitos parametrizados (SISTER Arena e Legado)</h2>'
+        + '<h2 style="margin:14px 0 10px">Desafios parametrizados (Arena, Pampa, Fazenda e Legado)</h2>'
         + f'<div class="grid-2">{"".join(exp_cards)}</div>'
+        + ranking_section
         + '<h2 style="margin:18px 0 10px">Circuitos clássicos (Modo Legado)</h2>'
         + f'<div class="grid-3">{"".join(legacy_cards)}</div>'
     )

@@ -207,7 +207,7 @@
       "scenario": "LIVRE",
       "allowed_modes": ["game"],
       "title": "Cadê o boi?",
-      "summary": "Localizar o bovino-alvo marcado no campo sul-brasileiro, fotografar e pousar no Home Pad.",
+      "summary": "Localizar o bovino-alvo marcado (bovine_017) no campo sul-brasileiro, fotografar enquadrado e pousar no Home Pad.",
       "difficulty": "basic",
       "duration_s": 180,
       "environment": {"wind_level": 1, "gnss_enabled": true},
@@ -217,7 +217,7 @@
         {"id": "o3", "type": "land_home", "points": 300}
       ],
       "requires": ["targets", "photo_validation", "landing_event"],
-      "status": "planned"
+      "status": "ready"
     },
     {
       "experience_id": "FARM-DEMO-001",
@@ -235,6 +235,27 @@
         {"id": "o1", "type": "free_flight", "points": 0}
       ],
       "requires": ["flight", "photo", "plots"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "FARM-GAME-001",
+      "revision": 1,
+      "world_id": "FARM",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "Olhar de pesquisador",
+      "summary": "Fotografar três parcelas-alvo distintas (plot_01, plot_02 e plot_05) e retornar em segurança ao Home Pad.",
+      "difficulty": "intermediate",
+      "duration_s": 240,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "capture_target_photo", "target_id": "plot_01", "points": 250},
+        {"id": "o2", "type": "capture_target_photo", "target_id": "plot_02", "points": 250},
+        {"id": "o3", "type": "capture_target_photo", "target_id": "plot_05", "points": 250},
+        {"id": "o4", "type": "land_home", "points": 250}
+      ],
+      "requires": ["plots", "photo_validation", "landing_event"],
       "status": "ready"
     },
     {

@@ -38,7 +38,7 @@
       "coordinate_system": "godot_local_y_up_m",
       "bounds_m": {"min": [-200.0, 0.0, -200.0], "max": [200.0, 80.0, 200.0]},
       "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
-      "capabilities": ["flight", "photo", "flat_ground", "targets", "no_land_zones"],
+      "capabilities": ["flight", "photo", "flat_ground", "targets", "no_land_zones", "photo_validation", "landing_event"],
       "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH"],
       "targets": [
         {"id": "bovine_017", "type": "bovine", "label": "Bovino com pelagem escura e marca clara"}
@@ -54,7 +54,7 @@
       "coordinate_system": "godot_local_y_up_m",
       "bounds_m": {"min": [-200.0, 0.0, -200.0], "max": [200.0, 80.0, 200.0]},
       "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
-      "capabilities": ["flight", "photo", "flat_ground", "plots", "nadir_capture"],
+      "capabilities": ["flight", "photo", "flat_ground", "plots", "nadir_capture", "photo_validation", "landing_event"],
       "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH"],
       "targets": [
         {"id": "plot_01", "type": "plot", "label": "Parcela 01 · Milho irrigado (T1)"},
