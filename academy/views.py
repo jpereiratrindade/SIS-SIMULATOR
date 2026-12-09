@@ -3,7 +3,7 @@ import csv
 import html
 import io
 
-from . import assets, missions, store
+from . import assets, missions, store, worlds
 
 
 def esc(value):
@@ -88,6 +88,7 @@ def render_layout(
     token="",
     operation_mode="local",
     active_scenario="LIVRE",
+    active_world="LEGACY",
     current_path="/",
 ):
     env_links = [
@@ -95,6 +96,7 @@ def render_layout(
         ("courses", "/courses", "Cursos", "courses"),
         ("cohorts", "/cohorts", "Turmas", "cohorts"),
         ("student", "/student", "Alunos", "students"),
+        ("worlds", "/worlds", "Mundos", "missions"),
         ("missions", "/missions", "Missões", "missions"),
         ("game", "/game", "Game", "game"),
         ("assessments", "/assessments", "Avaliações", "assessments"),
@@ -136,7 +138,7 @@ def render_layout(
             f'<span class="pill {esc(mode_pill_cls)}">{esc(mode_label)}</span>'
             "</div>"
             f'<div class="mode-toggle">{mode_forms}</div>'
-            f'<p class="mode-help">Cenário Flight Lab: <code>{esc(active_scenario)}</code>. Demonstração, Curso, Game (anéis 3D) e Local sincronizam ao vivo.</p>'
+            f'<p class="mode-help">Mundo: <code>{esc(active_world)}</code> · Cenário: <code>{esc(active_scenario)}</code>. Demonstração, Curso, Game e Local sincronizam ao vivo.</p>'
             "</div>"
         )
 
@@ -164,8 +166,8 @@ def render_layout(
         "</nav>"
         f"{mode_box}"
         '<div class="sidebar-foot">'
-        "<strong>ACADEMY-EXP00-E</strong>"
-        "Telemetria, Co-Pilot e sincronização bidirecional na porta 8796, sem SIS-IDENTITY."
+        "<strong>WORLDS-EXP00-A</strong>"
+        "Catálogo único de mundos, contrato v2 e telemetria ao vivo na porta 8796, sem SIS-IDENTITY."
         "</div>"
         "</aside>"
         '<main class="workspace">'
@@ -922,6 +924,98 @@ def render_copilot(data, token, monitor_url):
     )
 
     return top_status + f'<div class="copilot-grid">{left_map}{right_col}</div>' + '<script src="/copilot.js" defer></script>'
+
+
+def render_worlds(data, token, monitor_url):
+    cat = worlds.load_catalog()
+    fstate = data.get("flight_state", {})
+    active_wid = fstate.get("world_id", "LEGACY")
+    active_eid = fstate.get("experience_id", "")
+    cmd_short = (fstate.get("command_id") or "")[:8] or "—"
+
+    status_strip = (
+        '<section class="card">'
+        '<div class="card-head"><h2>Sessão e contrato v2 ativos</h2>'
+        f'<span class="pill accent">Contrato v{int(fstate.get("contract_version", 2))}</span></div>'
+        '<div class="action-row">'
+        f'<span class="pill ok">Mundo: <strong>{esc(active_wid)}</strong> (rev {int(fstate.get("world_revision", 1))})</span>'
+        f'<span class="pill">Experiência: <code>{esc(active_eid or "livre/legado")}</code></span>'
+        f'<span class="pill">Estado: {esc(fstate.get("session_state", "idle"))}</span>'
+        f'<span class="pill">CMD UUID: <code>{esc(cmd_short)}</code></span>'
+        "</div>"
+        '<p class="muted" style="margin:8px 0 0;font-size:0.82rem">Trocas de mundo ou experiência só ocorrem no Flight Lab com o drone em solo e desarmado (em voo ficam em estado <code>deferred</code>).</p>'
+        "</section>"
+    )
+
+    world_cards = []
+    for w in cat["worlds"]:
+        wid = w["world_id"]
+        playable = bool(w.get("playable"))
+        is_active = wid == active_wid
+        status_pill = (
+            '<span class="pill ok">Disponível</span>'
+            if w["status"] == "ready"
+            else ('<span class="pill accent">Experimental</span>' if playable else '<span class="pill warn">Planejado / Indisponível</span>')
+        )
+        active_pill = '<span class="pill ok">Ativo</span>' if is_active else ""
+        if playable:
+            launch_btn = form_box(token, "launch_world", hidden("world_id", wid), "Carregar mundo no Flight Lab", next_path="/worlds", btn_class="btn primary")
+        else:
+            launch_btn = '<button type="button" class="btn" disabled>Planejado (indisponível)</button>'
+        b_min = w["bounds_m"]["min"]
+        b_max = w["bounds_m"]["max"]
+        span_x = int(b_max[0] - b_min[0])
+        span_z = int(b_max[2] - b_min[2])
+        world_cards.append(
+            '<article class="card">'
+            f'<div class="card-head"><h2>{esc(w["title"])} <code>{esc(wid)}</code></h2>'
+            f'<div class="action-row">{active_pill}{status_pill}</div></div>'
+            f'<p class="muted">{esc(w.get("description", ""))}</p>'
+            '<div class="mission-meta">'
+            f'<div><strong>Área:</strong> {span_x} x {span_z} m · <strong>Rev:</strong> {int(w["revision"])}</div>'
+            f'<div><strong>Capacidades:</strong> {esc(", ".join(w.get("capabilities", [])))}</div>'
+            f'<div><strong>Cenários compatíveis:</strong> {esc(", ".join(w.get("compatible_scenarios", [])))}</div>'
+            "</div>"
+            f'<div class="action-row">{launch_btn}</div>'
+            "</article>"
+        )
+
+    exp_cards = []
+    for e in cat["experiences"]:
+        eid = e["experience_id"]
+        playable = bool(e.get("playable"))
+        is_active = eid == active_eid
+        pill = (
+            '<span class="pill ok">Disponível</span>'
+            if e["status"] == "ready"
+            else ('<span class="pill accent">Experimental</span>' if playable else '<span class="pill warn">Planejado / Indisponível</span>')
+        )
+        act_pill = '<span class="pill ok">Em uso</span>' if is_active else ""
+        if playable:
+            btn = form_box(token, "launch_experience", hidden("experience_id", eid), "Iniciar experiência", next_path="/worlds", btn_class="btn primary")
+        else:
+            btn = '<button type="button" class="btn" disabled>Capacidades pendentes</button>'
+        exp_cards.append(
+            '<article class="card">'
+            f'<div class="card-head"><h2>{esc(e["title"])}</h2>'
+            f'<div class="action-row">{act_pill}{pill}</div></div>'
+            f'<p class="muted">{esc(e.get("summary", ""))}</p>'
+            '<div class="mission-meta">'
+            f'<div><strong>ID:</strong> <code>{esc(eid)}</code> · <strong>Mundo:</strong> <code>{esc(e["world_id"])}</code></div>'
+            f'<div><strong>Cenário:</strong> <code>{esc(e["scenario"])}</code> · <strong>Modos:</strong> {esc(", ".join(e["allowed_modes"]))} · <strong>Duração:</strong> {int(e["duration_s"])}s</div>'
+            f'<div><strong>Requisitos:</strong> {esc(", ".join(e.get("requires", [])))}</div>'
+            "</div>"
+            f'<div class="action-row">{btn}</div>'
+            "</article>"
+        )
+
+    return (
+        status_strip
+        + '<h2 style="margin:14px 0 10px">Biblioteca de Mundos</h2>'
+        + f'<div class="grid-2">{"".join(world_cards)}</div>'
+        + '<h2 style="margin:18px 0 10px">Catálogo de Experiências</h2>'
+        + f'<div class="grid-2">{"".join(exp_cards)}</div>'
+    )
 
 
 def render_assessments(data, token):

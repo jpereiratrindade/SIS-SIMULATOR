@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.0",
+  "experiences": [
+    {
+      "experience_id": "LEGACY-DEMO-001",
+      "revision": 1,
+      "world_id": "LEGACY",
+      "world_revision": 1,
+      "scenario": "INSPECAO_FOTO",
+      "allowed_modes": ["demo", "local"],
+      "title": "Demonstração · Inspeção e fotografia",
+      "summary": "Voo assistido próximo à Torre de 14 m com brisa leve para demonstrar gimbal, zoom e captura.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "fly_inspect", "target_id": "tower_14m", "points": 0}
+      ],
+      "requires": ["flight", "photo"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "LEGACY-COURSE-001",
+      "revision": 1,
+      "world_id": "LEGACY",
+      "world_revision": 1,
+      "scenario": "VENTO_RTH",
+      "allowed_modes": ["course"],
+      "title": "Curso · Vento forte e RTH seguro",
+      "summary": "Retorno automático sob vento forte avaliando reserva energética e altura livre sobre obstáculos.",
+      "difficulty": "intermediate",
+      "duration_s": 600,
+      "environment": {"wind_level": 3, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "rth_safe", "points": 100}
+      ],
+      "requires": ["flight", "obstacles"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "LEGACY-GAME-001",
+      "revision": 1,
+      "world_id": "LEGACY",
+      "world_revision": 1,
+      "scenario": "INSPECAO_FOTO",
+      "allowed_modes": ["game"],
+      "title": "Circuito 3D · 5 Checkpoints",
+      "summary": "Atravesse os 5 anéis luminosos em 120 s, capture fotos (+50 pts) e pouse no Home Pad.",
+      "difficulty": "basic",
+      "duration_s": 120,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "checkpoints_5", "points": 750}
+      ],
+      "requires": ["flight", "photo"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-DEMO-001",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["demo", "local"],
+      "title": "SISTER Arena · Meu primeiro voo",
+      "summary": "Exploração inicial em pista limpa 100x100 m para decolagem, pairado estacionário e pouso.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 0, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "free_flight", "points": 0}
+      ],
+      "requires": ["flight", "arena_pad"],
+      "status": "experimental"
+    },
+    {
+      "experience_id": "PAMPA-GAME-001",
+      "revision": 1,
+      "world_id": "PAMPA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "Cadê o boi?",
+      "summary": "Localizar o bovino-alvo marcado no campo sul-brasileiro, fotografar e pousar no Home Pad.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "locate_target", "target_id": "bovine_017", "points": 300},
+        {"id": "o2", "type": "capture_target_photo", "target_id": "bovine_017", "points": 400},
+        {"id": "o3", "type": "land_home", "points": 300}
+      ],
+      "requires": ["targets", "photo_validation", "landing_event"],
+      "status": "planned"
+    },
+    {
+      "experience_id": "FARM-COURSE-001",
+      "revision": 1,
+      "world_id": "FARM",
+      "world_revision": 1,
+      "scenario": "INSPECAO_FOTO",
+      "allowed_modes": ["course"],
+      "title": "Levantamento nadiral de parcelas",
+      "summary": "Captura em linhas paralelas sobre parcelas experimentais mantendo altitude e gimbal a -90 graus.",
+      "difficulty": "intermediate",
+      "duration_s": 900,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "nadir_grid", "points": 100}
+      ],
+      "requires": ["plots", "nadir_capture"],
+      "status": "planned"
+    }
+  ]
+}

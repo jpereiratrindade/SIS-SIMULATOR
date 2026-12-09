@@ -5,6 +5,10 @@ const TELEMETRY_URL := "http://127.0.0.1:8796/api/telemetry"
 
 var online: bool = false
 var command_seq: int = -1
+var command_id: String = ""
+var session_id: String = ""
+var contract_version: int = 1
+var world_id: String = "LEGACY"
 var state: Dictionary = {}
 var copilot_seq: int = -1
 var copilot_cmd: Dictionary = {}
@@ -54,6 +58,10 @@ func _received(result: int, code: int, _headers: PackedStringArray, body: Packed
 	online = true
 	state = data
 	command_seq = int(data.get("command_seq", 0))
+	command_id = str(data.get("command_id", ""))
+	session_id = str(data.get("session_id", ""))
+	contract_version = int(data.get("contract_version", 1))
+	world_id = str(data.get("world_id", "LEGACY"))
 	var cp: Variant = data.get("copilot")
 	if cp is Dictionary:
 		copilot_cmd = cp

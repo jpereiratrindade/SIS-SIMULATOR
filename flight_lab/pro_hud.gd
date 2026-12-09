@@ -151,13 +151,14 @@ func _draw() -> void:
 	var ac_mode := str(data.get("academy_mode", ""))
 	var ac_label := str(data.get("academy_mode_label", "LOCAL"))
 	var scen_str := str(data.get("scenario", "LIVRE"))
+	var world_str := str(data.get("world_id", "LEGACY"))
 	_panel(Rect2(16, 16, w - 32, 66))
 	_text(Vector2(32, 42), "SIS / SIMULATOR", 21)
 	if ac_online:
 		var ac_col := _academy_color(ac_mode)
-		_text(Vector2(32, 64), "FLIGHT LAB  •  %s  •  ACADEMY: %s" % [scen_str, ac_label], 11, ac_col, 210)
+		_text(Vector2(32, 64), "FLIGHT LAB • %s • %s • %s" % [world_str, scen_str, ac_label], 11, ac_col, 212)
 	else:
-		_text(Vector2(32, 64), "FLIGHT LAB  •  %s" % scen_str, 11, CYAN)
+		_text(Vector2(32, 64), "FLIGHT LAB  •  %s  •  %s" % [world_str, scen_str], 11, CYAN)
 	_text(Vector2(248, 42), str(data.get("scene", "")), 14, INK, maxf(80, w - 880))
 	_text(Vector2(248, 64), "%s  •  ZOOM %.1fx  •  SD %.1fGB" % [str(data.get("camera", "")), zoom_factor, float(data.get("sd_free_gb", 64.0))], 11, MUTED)
 
@@ -253,7 +254,10 @@ func _draw() -> void:
 	var warn_msg := ""
 	var warn_col := AMBER
 	var smart_cd := float(data.get("smart_rth_countdown", -1.0))
-	if bool(data.get("critical_autoland", false)):
+	if bool(data.get("deferred_pending", false)):
+		warn_msg = "TROCA DE MUNDO/MISSÃO PENDENTE — POUSE E DESARME PARA APLICAR"
+		warn_col = AMBER
+	elif bool(data.get("critical_autoland", false)):
 		warn_msg = "BATERIA CRÍTICA <= 10% • POUSO AUTOMÁTICO EM CURSO (MOVA STICKS PARA DESVIAR)"
 		warn_col = RED
 	elif sig_pct <= 0.5:

@@ -9,10 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import assets, store, telemetry, views
+from . import assets, store, telemetry, views, worlds
 
 MONITOR = "http://127.0.0.1:8795/"
-_ALLOWED_NEXT = {"/", "/admin", "/courses", "/cohorts", "/student", "/missions", "/game", "/copilot", "/assessments", "/reports"}
+_ALLOWED_NEXT = {"/", "/admin", "/courses", "/cohorts", "/student", "/worlds", "/missions", "/game", "/copilot", "/assessments", "/reports"}
 _STUDENT_NEXT_RE = re.compile(r"^/student\?id=[1-9][0-9]*$")
 
 
@@ -82,13 +82,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/telemetry":
             fstate = store.get_flight_state(self.server.db_path)
             return self.send(200, json.dumps(self.server.telemetry.snapshot(fstate)), "application/json")
+        if path == "/api/worlds":
+            return self.send(200, json.dumps(worlds.load_catalog()), "application/json")
         if path == "/health":
             fstate = store.get_flight_state(self.server.db_path)
             payload = {
                 "status": "ok",
                 "mode": "local-demo",
                 "operation_mode": fstate["operation_mode"],
-                "version": "ACADEMY-EXP00-E",
+                "version": "WORLDS-EXP00-A",
+                "contract_version": fstate["contract_version"],
+                "world_id": fstate["world_id"],
+                "experience_id": fstate["experience_id"],
+                "command_id": fstate["command_id"],
+                "session_id": fstate["session_id"],
                 "flight_sync": True,
                 "copilot": True,
                 "flight_online": self.server.telemetry.is_online(),
@@ -104,6 +111,7 @@ class Handler(BaseHTTPRequestHandler):
             "token": self.server.token,
             "operation_mode": data["mode"],
             "active_scenario": data["flight_state"]["scenario"],
+            "active_world": data["flight_state"]["world_id"],
             "current_path": current_path,
         }
 
@@ -193,6 +201,19 @@ class Handler(BaseHTTPRequestHandler):
                 body,
                 MONITOR,
                 top_actions=f'<a class="btn primary" href="{MONITOR}" target="_blank" rel="noopener noreferrer">Abrir Monitor RC 2 ↗</a>',
+                **layout_ctx,
+            )
+            return self.send(200, html_out)
+
+        if path == "/worlds":
+            body = views.render_worlds(data, self.server.token, MONITOR)
+            html_out = views.render_layout(
+                "worlds",
+                "Mundos e experiências",
+                "Catálogo compartilhado de ambientes 3D e experiências parametrizadas",
+                body,
+                MONITOR,
+                top_actions='<a class="btn" href="/copilot">Co-Pilot ao vivo</a><a class="btn" href="/missions">Missões</a>',
                 **layout_ctx,
             )
             return self.send(200, html_out)
@@ -346,7 +367,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     with make_server(args.db, args.port, initial_mode=args.mode, host=args.host) as httpd:
         active_mode = store.get_operation_mode(args.db)
-        print(f"Academy EXP00-E [modo: {active_mode}]: http://{args.host}:{httpd.server_port}", flush=True)
+        print(f"Academy WORLDS-EXP00-A [modo: {active_mode}]: http://{args.host}:{httpd.server_port}", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

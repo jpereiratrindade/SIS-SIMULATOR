@@ -107,7 +107,8 @@ class AcademyTest(unittest.TestCase):
         status, headers, health_raw = self.get_with_headers("/health")
         self.assertEqual(status, 200)
         health = json.loads(health_raw)
-        self.assertEqual(health["version"], "ACADEMY-EXP00-E")
+        self.assertEqual(health["version"], "WORLDS-EXP00-A")
+        self.assertEqual(health["contract_version"], 2)
         self.assertTrue(health["flight_sync"])
         self.assertTrue(health["copilot"])
         self.assertIn("default-src 'none'", headers.get("Content-Security-Policy", ""))
@@ -115,11 +116,13 @@ class AcademyTest(unittest.TestCase):
         for route, marker in [
             ("/academy.css", "--sidebar"),
             ("/copilot.js", "/api/telemetry"),
+            ("/api/worlds", "LEGACY"),
             ("/", "Ambiente de formação"),
             ("/admin", "Registros locais"),
             ("/courses", "Cursos e módulos"),
             ("/cohorts", "Nova turma"),
             ("/student", "Área do aluno"),
+            ("/worlds", "Biblioteca de Mundos"),
             ("/missions", "INSPECAO_FOTO"),
             ("/game", "Arena Game 3D"),
             ("/copilot", "Mapa tático de deslocamento 2D"),
@@ -266,7 +269,8 @@ class AcademyTest(unittest.TestCase):
 
     def test_flight_state_api_and_launch_mission(self):
         initial = json.loads(self.get("/api/flight-state"))
-        self.assertEqual(initial["version"], "ACADEMY-EXP00-E")
+        self.assertEqual(initial["version"], "WORLDS-EXP00-A")
+        self.assertEqual(initial["contract_version"], 2)
         self.assertEqual(initial["scenario"], "LIVRE")
         self.assertEqual(initial["operation_mode"], "local")
         seq0 = initial["command_seq"]

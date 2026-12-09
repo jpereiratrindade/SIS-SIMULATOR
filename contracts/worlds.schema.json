@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SIS-SIMULATOR Worlds Catalog Schema",
+  "type": "object",
+  "required": ["schema_version", "worlds"],
+  "properties": {
+    "schema_version": {"type": "string", "const": "1.0"},
+    "worlds": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "world_id",
+          "revision",
+          "title",
+          "implementation",
+          "coordinate_system",
+          "bounds_m",
+          "home",
+          "capabilities",
+          "compatible_scenarios",
+          "status"
+        ],
+        "properties": {
+          "world_id": {"type": "string", "pattern": "^[A-Z0-9_]{2,32}$"},
+          "revision": {"type": "integer", "minimum": 1},
+          "title": {"type": "string", "minLength": 1},
+          "implementation": {"type": "string", "pattern": "^res://worlds/[a-z0-9_]+/[a-z0-9_]+\\.(gd|tscn)$"},
+          "coordinate_system": {"type": "string", "const": "godot_local_y_up_m"},
+          "bounds_m": {
+            "type": "object",
+            "required": ["min", "max"],
+            "properties": {
+              "min": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+              "max": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+            }
+          },
+          "home": {
+            "type": "object",
+            "required": ["position_m", "heading_deg"],
+            "properties": {
+              "position_m": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+              "heading_deg": {"type": "number"}
+            }
+          },
+          "capabilities": {"type": "array", "items": {"type": "string"}},
+          "compatible_scenarios": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "targets": {"type": "array"},
+          "status": {"type": "string", "enum": ["ready", "experimental", "planned"]}
+        }
+      }
+    }
+  }
+}

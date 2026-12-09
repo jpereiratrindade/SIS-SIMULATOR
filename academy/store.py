@@ -1,8 +1,10 @@
 """Local synthetic-data registry for SIS-SIMULATOR Academy. No auth or verified flight telemetry."""
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import worlds
 from .missions import MISSIONS, MISSIONS_BY_CODE, SCENARIOS
 
 COURSE_LEVELS = ("Introdutório", "Operacional", "Avançado")
@@ -166,15 +168,59 @@ def _bump_command_seq(db):
     return seq
 
 
-def _set_flight_mission(db, scenario, title="", goal="", course_title="", student_alias=""):
+def _set_flight_mission(
+    db,
+    scenario,
+    title="",
+    goal="",
+    course_title="",
+    student_alias="",
+    world_id=None,
+    experience_id=None,
+    duration_s=None,
+):
     if scenario not in SCENARIOS:
         raise ValueError("Cenário inválido.")
     mission = MISSIONS_BY_CODE[scenario]
+
+    cat = worlds.load_catalog()
+    chosen_wid = (world_id if world_id is not None else _get_setting(db, "active_world_id", "LEGACY")).strip() or "LEGACY"
+    w_obj = cat["worlds_by_id"].get(chosen_wid)
+    if not w_obj or not w_obj["playable"]:
+        raise ValueError("Mundo inválido ou indisponível.")
+    if scenario not in w_obj["compatible_scenarios"]:
+        if world_id is None:
+            chosen_wid = "LEGACY"
+            w_obj = cat["worlds_by_id"]["LEGACY"]
+        else:
+            raise ValueError("Cenário incompatível com o mundo selecionado.")
+
+    chosen_eid = str(experience_id if experience_id is not None else "").strip()
+    exp_rev = 0
+    if chosen_eid:
+        e_obj = cat["experiences_by_id"].get(chosen_eid)
+        if not e_obj or not e_obj["playable"] or e_obj["world_id"] != chosen_wid:
+            raise ValueError("Experiência inválida ou indisponível para este mundo.")
+        exp_rev = int(e_obj["revision"])
+        if duration_s is None:
+            duration_s = int(e_obj["duration_s"])
+
+    cmd_id = str(uuid.uuid4())
+    sess_id = str(uuid.uuid4())
     _set_setting(db, "active_scenario", scenario)
     _set_setting(db, "active_mission_title", title or mission["title"])
     _set_setting(db, "active_mission_goal", goal or mission["summary"])
     _set_setting(db, "active_course_title", course_title)
     _set_setting(db, "active_student_alias", student_alias)
+    _set_setting(db, "active_world_id", chosen_wid)
+    _set_setting(db, "active_world_revision", str(w_obj["revision"]))
+    _set_setting(db, "active_experience_id", chosen_eid)
+    _set_setting(db, "active_experience_revision", str(exp_rev))
+    _set_setting(db, "active_command_id", cmd_id)
+    _set_setting(db, "active_session_id", sess_id)
+    _set_setting(db, "active_session_state", "requested")
+    if duration_s is not None:
+        _set_setting(db, "game_time_limit_s", str(max(30, int(duration_s))))
     return _bump_command_seq(db)
 
 
@@ -246,18 +292,43 @@ def _get_flight_state(db):
         seq = int(_get_setting(db, "command_seq", "0"))
     except ValueError:
         seq = 0
+    try:
+        time_limit = int(_get_setting(db, "game_time_limit_s", "120"))
+    except ValueError:
+        time_limit = 120
+
+    cat = worlds.load_catalog()
+    wid = _get_setting(db, "active_world_id", "LEGACY") or "LEGACY"
+    w_obj = cat["worlds_by_id"].get(wid)
+    if not w_obj or not w_obj["playable"]:
+        wid = "LEGACY"
+        w_obj = cat["worlds_by_id"]["LEGACY"]
+    eid = _get_setting(db, "active_experience_id", "")
+    e_obj = cat["experiences_by_id"].get(eid) if eid else None
+    if eid and (not e_obj or not e_obj["playable"]):
+        eid = ""
+        e_obj = None
+
     return {
         "status": "ok",
-        "version": "ACADEMY-EXP00-E",
+        "version": "WORLDS-EXP00-A",
         "operation_mode": mode,
         "operation_mode_label": MODE_LABELS.get(mode, "LOCAL"),
-        "game_time_limit_s": 120,
+        "game_time_limit_s": time_limit,
         "command_seq": seq,
         "scenario": scenario,
         "mission_title": _get_setting(db, "active_mission_title", default_mission["title"]) or default_mission["title"],
         "mission_goal": _get_setting(db, "active_mission_goal", default_mission["summary"]) or default_mission["summary"],
         "course_title": _get_setting(db, "active_course_title", ""),
         "student_alias": _get_setting(db, "active_student_alias", ""),
+        "contract_version": 2,
+        "command_id": _get_setting(db, "active_command_id", ""),
+        "session_id": _get_setting(db, "active_session_id", ""),
+        "world_id": wid,
+        "world_revision": int(w_obj["revision"]),
+        "experience_id": eid,
+        "experience_revision": int(e_obj["revision"]) if e_obj else 0,
+        "session_state": _get_setting(db, "active_session_state", "idle"),
     }
 
 
@@ -582,6 +653,47 @@ def apply(path, action, form):
                 if row:
                     student_alias = row["alias"]
             _set_flight_mission(db, scenario, title=title, goal=goal, course_title=course_title, student_alias=student_alias)
+        elif action == "launch_world":
+            wid = (form.get("world_id") or "").strip()
+            w_obj = worlds.get_world(wid)
+            if not w_obj or not w_obj["playable"]:
+                raise ValueError("Mundo inválido ou indisponível.")
+            scen = (form.get("scenario") or "").strip()
+            if not scen:
+                scen = "LIVRE" if "LIVRE" in w_obj["compatible_scenarios"] else w_obj["compatible_scenarios"][0]
+            if scen not in w_obj["compatible_scenarios"]:
+                raise ValueError("Cenário incompatível com o mundo.")
+            req_mode = (form.get("mode") or "").strip()
+            if req_mode:
+                _set_mode(db, req_mode)
+            _set_flight_mission(
+                db,
+                scen,
+                title=f'{w_obj["title"]} · {scen}',
+                goal=w_obj.get("description") or MISSIONS_BY_CODE[scen]["summary"],
+                world_id=wid,
+                experience_id="",
+            )
+        elif action == "launch_experience":
+            eid = (form.get("experience_id") or "").strip()
+            e_obj = worlds.get_experience(eid)
+            if not e_obj or not e_obj["playable"]:
+                raise ValueError("Experiência inválida ou indisponível.")
+            req_mode = (form.get("mode") or "").strip()
+            chosen_mode = req_mode or e_obj["allowed_modes"][0]
+            if chosen_mode not in e_obj["allowed_modes"]:
+                raise ValueError("Modo não permitido para esta experiência.")
+            _set_mode(db, chosen_mode)
+            _set_flight_mission(
+                db,
+                e_obj["scenario"],
+                title=e_obj["title"],
+                goal=e_obj.get("summary") or MISSIONS_BY_CODE[e_obj["scenario"]]["summary"],
+                course_title="Arena Game SISTER" if chosen_mode == "game" else "",
+                world_id=e_obj["world_id"],
+                experience_id=e_obj["experience_id"],
+                duration_s=e_obj["duration_s"],
+            )
         else:
             raise ValueError("Operação inválida.")
 

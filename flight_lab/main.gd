@@ -7,6 +7,7 @@ const TouchControls = preload("res://touch_controls.gd")
 const AcademySync = preload("res://academy_sync.gd")
 const GameMode = preload("res://game_mode.gd")
 const SoundFX = preload("res://sound_fx.gd")
+const WorldLoader = preload("res://world_loader.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -26,10 +27,10 @@ var ops: OpsSystems = OpsSystems.new()
 var academy: AcademySync = AcademySync.new()
 var game: GameMode = GameMode.new()
 var sfx: SoundFX = SoundFX.new()
+var world_loader: WorldLoader = WorldLoader.new()
 
 var last_view := -1
 var orbit_angle := 0.0
-var ground: MeshInstance3D
 var source := "RC2"
 var armed := false
 var airborne := false
@@ -76,6 +77,11 @@ var academy_course := ""
 var academy_student := ""
 var _last_academy_seq := -1
 var _last_copilot_seq := -1
+var _seen_command_id := ""
+var _applied_command_id := ""
+var _deferred_academy_state: Dictionary = {}
+var current_world_id := "LEGACY"
+var academy_session_state := "idle"
 var copilot_callout := ""
 var copilot_callout_timer := 0.0
 
@@ -84,6 +90,7 @@ func _ready() -> void:
 	add_child(academy)
 	add_child(game)
 	add_child(sfx)
+	add_child(world_loader)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -97,20 +104,13 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-50, -35, 0)
 	sun.shadow_enabled = true
 	add_child(sun)
-	ground = _box(self, Vector3(400, 0.15, 400), Vector3(0, -0.075, 0), Color("68834e"))
-	var pad := _box(self, Vector3(3, 0.03, 3), Vector3(0, 0.015, 0), Color("66717b"))
-	pad.name = "HomePad"
-	_box(pad, Vector3(0.15, 0.03, 2), Vector3(0, 0.03, 0), Color.WHITE)
-	_box(pad, Vector3(2, 0.03, 0.15), Vector3(0, 0.03, 0), Color.WHITE)
-	for i in range(1, 7):
-		_box(self, Vector3(0.4, 1.5, 0.4), Vector3(-12, 0.75, -i * 10), Color("d8c496"))
 	add_child(drone)
 	drone.add_child(body)
 	add_child(visuals)
-	visuals.build_environment(e, sun, ground, pad)
-	ops.obstacles = visuals.obstacles
 	visuals.build_drone(body)
 	visuals.set_gimbal_pitch(gimbal_deg)
+	world_loader.configure(e, sun)
+	_apply_world("LEGACY")
 	add_child(camera)
 	camera.current = true
 	camera.far = 1200
@@ -200,6 +200,40 @@ func _smoke_test() -> void:
 		push_error("FLIGHT_AUDIO_FAILED")
 		get_tree().quit(10)
 		return
+	# W03: 20 consecutive world switches in ground state without node leak
+	for step_idx in range(20):
+		var target_w := "ARENA" if step_idx % 2 == 0 else "LEGACY"
+		if not _apply_world(target_w) or world_loader.get_world_child_count() != 1:
+			push_error("FLIGHT_WORLD_SWITCH_FAILED")
+			get_tree().quit(11)
+			return
+	_apply_world("LEGACY")
+	# W05: Invalid or planned worlds must reject safely keeping previous world
+	var bad_pampa := world_loader.load_world("PAMPA")
+	var bad_unknown := world_loader.load_world("NO_SUCH_WORLD")
+	if bool(bad_pampa.get("ok", false)) or bool(bad_unknown.get("ok", false)) or current_world_id != "LEGACY":
+		push_error("FLIGHT_WORLD_REJECT_FAILED")
+		get_tree().quit(12)
+		return
+	# W04 + C02: Defer world/mode change while armed/airborne, apply on landing, deduplicate repeat command_id
+	armed = true
+	airborne = true
+	var def_res := _handle_academy_command({"command_id": "cmd-w04", "world_id": "ARENA", "operation_mode": "demo", "operation_mode_label": "DEMONSTRAÇÃO", "scenario": "LIVRE", "mission_title": "Arena"}, true)
+	if def_res != "deferred" or current_world_id != "LEGACY" or not armed:
+		push_error("FLIGHT_DEFER_FAILED")
+		get_tree().quit(13)
+		return
+	armed = false
+	airborne = false
+	var pend := _deferred_academy_state.duplicate(true)
+	_deferred_academy_state = {}
+	var app_res := _handle_academy_command(pend, true)
+	var dup_res := _handle_academy_command({"command_id": "cmd-w04", "world_id": "LEGACY", "operation_mode": "local", "scenario": "LIVRE"}, true)
+	if app_res != "loaded" or current_world_id != "ARENA" or dup_res != "duplicate":
+		push_error("FLIGHT_DEDUP_FAILED")
+		get_tree().quit(14)
+		return
+	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
 	for i in range(4):
 		view = i
@@ -214,6 +248,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_GAME_MODE_READY")
 	print("FLIGHT_COPILOT_READY")
 	print("FLIGHT_AUDIO_READY")
+	print("FLIGHT_WORLDS_EXP00_A_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -241,15 +276,11 @@ func _load_args() -> bool:
 			if imported == null:
 				push_error("GLB sem cena")
 				return false
-			add_child(imported)
-			ground.hide()
-			visuals.hide()
+			var label_txt := path.get_file() + " (visual; sem colisão)"
+			world_loader.lock_custom_scene(imported, label_txt)
+			current_world_id = "CUSTOM_SCENE"
 			ops.obstacles = []
-			get_node("HomePad").hide()
-			for child in get_children():
-				if child is MeshInstance3D and child != imported:
-					child.hide()
-			scene_name = path.get_file() + " (visual; sem colisão)"
+			scene_name = label_txt
 
 	return true
 
@@ -323,7 +354,7 @@ func _toggle_flight_pause() -> void:
 
 func _set_home() -> void:
 	home_pos = Vector3(drone.position.x, floor_y, drone.position.z)
-	visuals.set_home_marker(home_pos)
+	world_loader.set_home_marker(home_pos)
 	_toast("PONTO HOME ATUALIZADO")
 
 func _start_rth() -> void:
@@ -429,7 +460,7 @@ func _reset_drone() -> void:
 	velocity = Vector3.ZERO
 	drone.position = spawn
 	home_pos = spawn
-	visuals.set_home_marker(home_pos)
+	world_loader.set_home_marker(home_pos)
 	heading = 0.0
 	last_view = -1
 	ops.reset_session()
@@ -449,7 +480,7 @@ func _apply_scenario(scen_name: String) -> void:
 	view = int(cfg.get("view", 0))
 	last_view = -1
 	home_pos = spawn
-	visuals.set_home_marker(home_pos)
+	world_loader.set_home_marker(home_pos)
 	airborne = drone.position.y > floor_y + 0.01
 	var wants_armed := bool(cfg.get("armed", false))
 	if wants_armed and (source == "TECLADO" or rc.fresh()):
@@ -648,6 +679,51 @@ func _sync_bridge_rc2() -> void:
 			ops.set_battery(float(rc2.get("battery_override_pct", 100.0)))
 			_toast("BATERIA AJUSTADA: %.0f%%" % ops.battery_pct)
 
+func _apply_world(world_id: String) -> bool:
+	var res := world_loader.load_world(world_id)
+	if not bool(res.get("ok", false)):
+		_toast(str(res.get("error", "Falha ao carregar mundo")))
+		return false
+	current_world_id = str(res.get("world_id", world_id))
+	scene_name = str(res.get("title", current_world_id))
+	floor_y = float(res.get("floor_y", 0.25))
+	spawn = res.get("home_pos", Vector3(0.0, floor_y, 0.0))
+	home_pos = spawn
+	velocity = Vector3.ZERO
+	drone.position = spawn
+	heading = 0.0
+	drone.rotation.y = heading
+	last_view = -1
+	var obs_raw: Variant = res.get("obstacles", [])
+	if obs_raw is Array:
+		var typed_obs: Array[Dictionary] = []
+		for o in obs_raw:
+			if o is Dictionary:
+				typed_obs.append(o)
+		ops.obstacles = typed_obs
+	else:
+		ops.obstacles = []
+	world_loader.set_home_marker(home_pos)
+	return true
+
+func _handle_academy_command(st: Dictionary, trigger_scenario: bool = true) -> String:
+	var cmd_id: String = str(st.get("command_id", ""))
+	if not cmd_id.is_empty() and cmd_id == _applied_command_id:
+		return "duplicate"
+	if trigger_scenario and (armed or airborne):
+		_deferred_academy_state = st.duplicate(true)
+		academy_session_state = "deferred"
+		_toast("TROCA PENDENTE (DEFERRED) — POUSE E DESARME PARA APLICAR")
+		return "deferred"
+	_applied_command_id = cmd_id
+	_deferred_academy_state = {}
+	var target_world: String = str(st.get("world_id", ""))
+	if not target_world.is_empty() and target_world != current_world_id and not world_loader.custom_scene_locked:
+		_apply_world(target_world)
+	_apply_academy_state(st, trigger_scenario)
+	academy_session_state = "ready"
+	return "loaded"
+
 func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void:
 	academy_mode = str(st.get("operation_mode", ""))
 	academy_mode_label = str(st.get("operation_mode_label", "LOCAL"))
@@ -702,11 +778,14 @@ func _sync_academy() -> void:
 	academy_online = academy.online
 	if not academy_online or academy.state.is_empty():
 		return
-	if academy.command_seq != _last_academy_seq:
+	var cmd_id := academy.command_id
+	var has_new_cmd := (not cmd_id.is_empty() and cmd_id != _seen_command_id) or (cmd_id.is_empty() and academy.command_seq != _last_academy_seq)
+	if has_new_cmd:
 		var first_sync := (_last_academy_seq == -1)
 		_last_academy_seq = academy.command_seq
-		var should_apply := (not first_sync) or (str(academy.state.get("operation_mode", "")) == "demo") or (academy.command_seq > 0) or (str(academy.state.get("scenario", "LIVRE")) != "LIVRE")
-		_apply_academy_state(academy.state, should_apply)
+		_seen_command_id = cmd_id
+		var should_apply := (not first_sync) or (str(academy.state.get("operation_mode", "")) == "demo") or (academy.command_seq > 0) or (str(academy.state.get("scenario", "LIVRE")) != "LIVRE") or (str(academy.state.get("world_id", "LEGACY")) != "LEGACY")
+		_handle_academy_command(academy.state, should_apply)
 	if academy.copilot_seq != _last_copilot_seq:
 		var first_cp := (_last_copilot_seq == -1)
 		_last_copilot_seq = academy.copilot_seq
@@ -809,6 +888,10 @@ func _compute_rth_target(dt: float) -> Vector3:
 func _physics_process(dt: float) -> void:
 	_sync_bridge_rc2()
 	_sync_academy()
+	if not _deferred_academy_state.is_empty() and not armed and not airborne:
+		var pending_st := _deferred_academy_state.duplicate(true)
+		_deferred_academy_state = {}
+		_handle_academy_command(pending_st, true)
 
 	if status_toast_timer > 0.0:
 		status_toast_timer = maxf(0.0, status_toast_timer - dt)
@@ -824,7 +907,7 @@ func _physics_process(dt: float) -> void:
 		ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.004 * dt)
 
 	ops.step_wind(dt)
-	visuals.update_windsock(ops.current_wind)
+	world_loader.update_windsock(ops.current_wind)
 
 	var dist_home := Vector2(drone.position.x - home_pos.x, drone.position.z - home_pos.z).length()
 	var alt_now := drone.position.y - floor_y
@@ -1086,6 +1169,9 @@ func _physics_process(dt: float) -> void:
 		"academy_mission_title": academy_mission_title,
 		"academy_course": academy_course,
 		"academy_student": academy_student,
+		"world_id": current_world_id,
+		"session_state": academy_session_state,
+		"deferred_pending": not _deferred_academy_state.is_empty(),
 		"game": g_snap,
 	}
 	sfx.update_flight(armed or airborne, airborne, velocity.length(), ops.wind_speed_ms, mode)
