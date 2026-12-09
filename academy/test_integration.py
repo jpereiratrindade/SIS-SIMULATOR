@@ -66,7 +66,7 @@ class IntegrationTest(unittest.TestCase):
 
     def test_loopback_roundtrip_modes_telemetry_and_copilot(self):
         health = self._get_json("/health")
-        self.assertEqual(health["version"], "WORLDS-EXP00-D")
+        self.assertEqual(health["version"], "SESSION-EXP00-A")
         self.assertEqual(health["contract_version"], 2)
         self.assertTrue(health["flight_sync"])
         self.assertTrue(health["copilot"])

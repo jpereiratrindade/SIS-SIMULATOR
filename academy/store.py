@@ -1,4 +1,8 @@
 """Local synthetic-data registry for SIS-SIMULATOR Academy. No auth or verified flight telemetry."""
+from datetime import datetime, timezone
+import json
+import math
+import re
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -7,10 +11,33 @@ from pathlib import Path
 from . import worlds
 from .missions import MISSIONS, MISSIONS_BY_CODE, SCENARIOS
 
+SCHEMA_VERSION = 2
 COURSE_LEVELS = ("Introdutório", "Operacional", "Avançado")
 COHORT_STATUSES = ("Planejada", "Ativa", "Concluída")
 ASSESSMENT_STATUSES = ("Aprovado (manual)", "Em revisão", "Pendente")
 OPERATION_MODES = ("demo", "course", "game", "local")
+SESSION_STATES = (
+    "requested",
+    "deferred",
+    "loading",
+    "ready",
+    "running",
+    "completed",
+    "timed_out",
+    "aborted",
+    "failed",
+    "archived",
+)
+TERMINAL_SESSION_STATES = ("completed", "timed_out", "aborted", "failed", "archived")
+ACK_STATE_MAP = {
+    "loaded": "ready",
+    "deferred": "deferred",
+    "rejected": "failed",
+    "running": "running",
+}
+FINAL_STATES = ("completed", "timed_out", "aborted", "failed")
+_REL_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+_SHA256_RE = re.compile(r"^(?:[0-9a-fA-F]{64})?$")
 MODE_LABELS = {
     "demo": "DEMONSTRAÇÃO",
     "course": "CURSO",
@@ -73,6 +100,58 @@ CREATE TABLE IF NOT EXISTS assessments(
     evaluator TEXT NOT NULL DEFAULT 'Instrutor local',
     recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS flight_sessions(
+    session_id TEXT PRIMARY KEY,
+    command_id TEXT NOT NULL,
+    operation_mode TEXT NOT NULL,
+    world_id TEXT NOT NULL,
+    world_revision INTEGER NOT NULL DEFAULT 1,
+    experience_id TEXT NOT NULL DEFAULT '',
+    experience_revision INTEGER NOT NULL DEFAULT 0,
+    scenario TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'requested',
+    ack_detail TEXT NOT NULL DEFAULT '',
+    student_alias TEXT NOT NULL DEFAULT '',
+    frozen_config_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    started_at TEXT NOT NULL DEFAULT '',
+    ended_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS flight_results(
+    session_id TEXT PRIMARY KEY REFERENCES flight_sessions(session_id),
+    contract_version INTEGER NOT NULL DEFAULT 2,
+    rubric_version TEXT NOT NULL DEFAULT 'sim-v1',
+    flight_time_s REAL NOT NULL DEFAULT 0.0,
+    collisions INTEGER NOT NULL DEFAULT 0,
+    max_dist_m REAL NOT NULL DEFAULT 0.0,
+    max_alt_m REAL NOT NULL DEFAULT 0.0,
+    photo_count INTEGER NOT NULL DEFAULT 0,
+    final_state TEXT NOT NULL,
+    objectives_json TEXT NOT NULL DEFAULT '{}',
+    provenance TEXT NOT NULL DEFAULT 'simulated',
+    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS flight_evidence(
+    id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES flight_sessions(session_id),
+    kind TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL DEFAULT '',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS game_scores(
+    session_id TEXT PRIMARY KEY REFERENCES flight_sessions(session_id),
+    experience_id TEXT NOT NULL,
+    experience_revision INTEGER NOT NULL DEFAULT 1,
+    pilot_alias TEXT NOT NULL DEFAULT 'Piloto Anônimo',
+    score INTEGER NOT NULL DEFAULT 0,
+    duration_s REAL NOT NULL DEFAULT 0.0,
+    medal TEXT NOT NULL DEFAULT '',
+    assist_profile TEXT NOT NULL DEFAULT 'normal_gnss',
+    opt_in INTEGER NOT NULL DEFAULT 1,
+    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 _MIGRATIONS = {
@@ -109,6 +188,10 @@ def _migrate(db):
         for col_name, col_def in columns:
             if col_name not in existing:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+    ver = db.execute("PRAGMA user_version").fetchone()[0]
+    if ver < SCHEMA_VERSION:
+        db.executescript(SCHEMA)
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def initialize(path):
@@ -207,6 +290,41 @@ def _set_flight_mission(
 
     cmd_id = str(uuid.uuid4())
     sess_id = str(uuid.uuid4())
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    op_mode = _get_mode(db)
+    frozen_cfg = {
+        "operation_mode": op_mode,
+        "world_id": chosen_wid,
+        "world_revision": int(w_obj["revision"]),
+        "experience_id": chosen_eid,
+        "experience_revision": exp_rev,
+        "scenario": scenario,
+        "duration_s": int(duration_s) if duration_s is not None else 120,
+    }
+    db.execute(
+        "UPDATE flight_sessions SET state='archived', ended_at=CASE WHEN ended_at='' THEN ? ELSE ended_at END "
+        "WHERE state IN ('requested', 'deferred', 'loading', 'ready')",
+        (now_iso,),
+    )
+    db.execute(
+        "INSERT INTO flight_sessions(session_id, command_id, operation_mode, world_id, world_revision, "
+        "experience_id, experience_revision, scenario, state, student_alias, frozen_config_json, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            sess_id,
+            cmd_id,
+            op_mode,
+            chosen_wid,
+            int(w_obj["revision"]),
+            chosen_eid,
+            exp_rev,
+            scenario,
+            "requested",
+            student_alias,
+            json.dumps(frozen_cfg, ensure_ascii=False),
+            now_iso,
+        ),
+    )
     _set_setting(db, "active_scenario", scenario)
     _set_setting(db, "active_mission_title", title or mission["title"])
     _set_setting(db, "active_mission_goal", goal or mission["summary"])
@@ -312,7 +430,7 @@ def _get_flight_state(db):
 
     return {
         "status": "ok",
-        "version": "WORLDS-EXP00-D",
+        "version": "SESSION-EXP00-A",
         "operation_mode": mode,
         "operation_mode_label": MODE_LABELS.get(mode, "LOCAL"),
         "game_time_limit_s": time_limit,
@@ -776,6 +894,198 @@ def _build_summary(data):
     }
 
 
+def _utc_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _finite_nonneg(value, name, as_int=False):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"Campo numérico inválido: {name}")
+    f = float(value)
+    if not math.isfinite(f) or f < 0.0:
+        raise ValueError(f"Campo negativo ou não finito: {name}")
+    return int(round(f)) if as_int else f
+
+
+def _safe_rel_path(rel_path):
+    text = str(rel_path or "").strip()
+    if not text or len(text) > 180 or text.startswith("/") or "\\" in text or ".." in text.split("/"):
+        raise ValueError("Caminho relativo de evidência inválido.")
+    if not _REL_PATH_RE.match(text):
+        raise ValueError("Formato de caminho relativo inválido.")
+    return text
+
+
+def record_flight_ack(path, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Payload ACK inválido.")
+    session_id = str(payload.get("session_id") or "").strip()
+    command_id = str(payload.get("command_id") or "").strip()
+    ack_state = str(payload.get("ack_state") or "").strip()
+    detail = optional_text(payload.get("detail", ""), max_len=200)
+    if ack_state not in ACK_STATE_MAP:
+        raise ValueError("Estado ACK inválido.")
+    try:
+        uuid.UUID(session_id)
+    except ValueError as exc:
+        raise ValueError("session_id inválido.") from exc
+
+    next_state = ACK_STATE_MAP[ack_state]
+    now_iso = _utc_iso()
+    with connection(path) as db:
+        row = db.execute(
+            "SELECT session_id, command_id, state, started_at, ended_at FROM flight_sessions WHERE session_id=?",
+            (session_id,),
+        ).fetchone()
+        if not row:
+            raise ValueError("Sessão desconhecida.")
+        if command_id and row["command_id"] != command_id:
+            raise ValueError("command_id não corresponde à sessão.")
+        curr_state = row["state"]
+        if curr_state in TERMINAL_SESSION_STATES:
+            return {"status": "ok", "session_id": session_id, "state": curr_state, "ignored": True}
+
+        started_at = row["started_at"] or (now_iso if next_state == "running" else "")
+        ended_at = row["ended_at"] or (now_iso if next_state == "failed" else "")
+        db.execute(
+            "UPDATE flight_sessions SET state=?, ack_detail=?, started_at=?, ended_at=? WHERE session_id=?",
+            (next_state, detail, started_at, ended_at, session_id),
+        )
+        if _get_setting(db, "active_session_id", "") == session_id:
+            _set_setting(db, "active_session_state", next_state)
+        return {"status": "ok", "session_id": session_id, "state": next_state, "ignored": False}
+
+
+def record_flight_result(path, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Payload de resultado inválido.")
+    session_id = str(payload.get("session_id") or "").strip()
+    final_state = str(payload.get("final_state") or "").strip()
+    if final_state not in FINAL_STATES:
+        raise ValueError("final_state inválido.")
+    try:
+        uuid.UUID(session_id)
+    except ValueError as exc:
+        raise ValueError("session_id inválido.") from exc
+
+    contract_ver = _finite_nonneg(payload.get("contract_version", 2), "contract_version", as_int=True)
+    rubric_ver = optional_text(payload.get("rubric_version", "sim-v1"), max_len=32) or "sim-v1"
+    flight_time_s = _finite_nonneg(payload.get("flight_time_s", 0.0), "flight_time_s")
+    collisions = _finite_nonneg(payload.get("collisions", 0), "collisions", as_int=True)
+    max_dist_m = _finite_nonneg(payload.get("max_dist_m", 0.0), "max_dist_m")
+    max_alt_m = _finite_nonneg(payload.get("max_alt_m", 0.0), "max_alt_m")
+    photo_count = _finite_nonneg(payload.get("photo_count", 0), "photo_count", as_int=True)
+
+    raw_obj = payload.get("objectives") or {}
+    if not isinstance(raw_obj, dict):
+        raise ValueError("objectives inválido.")
+    raw_ev = payload.get("evidence") or []
+    if not isinstance(raw_ev, list) or len(raw_ev) > 50:
+        raise ValueError("evidence inválido.")
+    cleaned_ev = []
+    for item in raw_ev:
+        if not isinstance(item, dict):
+            raise ValueError("Item de evidência inválido.")
+        kind = optional_text(item.get("kind", "photo"), max_len=24) or "photo"
+        rel_path = _safe_rel_path(item.get("rel_path", ""))
+        sha = str(item.get("sha256") or "").strip()
+        if not _SHA256_RE.match(sha):
+            raise ValueError("sha256 inválido em evidência.")
+        meta = item.get("meta") or {}
+        if not isinstance(meta, dict):
+            raise ValueError("meta inválido em evidência.")
+        cleaned_ev.append((kind, rel_path, sha, json.dumps(meta, ensure_ascii=False)))
+
+    now_iso = _utc_iso()
+    with connection(path) as db:
+        sess = db.execute("SELECT * FROM flight_sessions WHERE session_id=?", (session_id,)).fetchone()
+        if not sess:
+            raise ValueError("Sessão não encontrada.")
+        existing = db.execute("SELECT session_id FROM flight_results WHERE session_id=?", (session_id,)).fetchone()
+        if existing:
+            return {"status": "duplicate", "session_id": session_id, "stored": False}
+
+        db.execute(
+            "INSERT INTO flight_results(session_id, contract_version, rubric_version, flight_time_s, collisions, "
+            "max_dist_m, max_alt_m, photo_count, final_state, objectives_json, provenance, recorded_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                session_id,
+                contract_ver,
+                rubric_ver,
+                flight_time_s,
+                collisions,
+                max_dist_m,
+                max_alt_m,
+                photo_count,
+                final_state,
+                json.dumps(raw_obj, ensure_ascii=False),
+                "simulated",
+                now_iso,
+            ),
+        )
+        for kind, rel_path, sha, meta_json in cleaned_ev:
+            db.execute(
+                "INSERT INTO flight_evidence(session_id, kind, rel_path, sha256, meta_json, created_at) VALUES (?,?,?,?,?,?)",
+                (session_id, kind, rel_path, sha, meta_json, now_iso),
+            )
+        ended_at = sess["ended_at"] or now_iso
+        db.execute(
+            "UPDATE flight_sessions SET state=?, ended_at=? WHERE session_id=?",
+            (final_state, ended_at, session_id),
+        )
+        if _get_setting(db, "active_session_id", "") == session_id:
+            _set_setting(db, "active_session_state", final_state)
+
+        opt_in = bool(payload.get("opt_in", True))
+        if (
+            sess["operation_mode"] == "game"
+            and final_state in ("completed", "timed_out")
+            and "score" in payload
+            and opt_in
+        ):
+            score_val = _finite_nonneg(payload.get("score", 0), "score", as_int=True)
+            exp_id = str(payload.get("experience_id") or sess["experience_id"] or f'LEGACY-{sess["scenario"]}').strip()
+            exp_rev = max(1, int(sess["experience_revision"] or 1))
+            pilot_alias = optional_text(payload.get("pilot_alias") or sess["student_alias"] or "Piloto Anônimo", max_len=24) or "Piloto Anônimo"
+            medal = optional_text(payload.get("medal", ""), max_len=24)
+            assist = optional_text(payload.get("assist_profile", "normal_gnss"), max_len=32) or "normal_gnss"
+            db.execute(
+                "INSERT INTO game_scores(session_id, experience_id, experience_revision, pilot_alias, score, "
+                "duration_s, medal, assist_profile, opt_in, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (session_id, exp_id, exp_rev, pilot_alias, score_val, flight_time_s, medal, assist, 1, now_iso),
+            )
+
+        return {"status": "ok", "session_id": session_id, "stored": True, "final_state": final_state}
+
+
+def list_sessions_and_results(path, limit=30):
+    with connection(path) as db:
+        rows = db.execute(
+            "SELECT s.*, r.flight_time_s, r.collisions, r.max_dist_m, r.max_alt_m, r.photo_count, "
+            "r.final_state, r.objectives_json, r.provenance, r.recorded_at AS result_recorded_at "
+            "FROM flight_sessions s LEFT JOIN flight_results r ON r.session_id=s.session_id "
+            "ORDER BY s.rowid DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def list_game_ranking(path, experience_id=None, experience_revision=None, limit=30):
+    with connection(path) as db:
+        query = "SELECT * FROM game_scores WHERE opt_in=1"
+        params = []
+        if experience_id:
+            query += " AND experience_id=?"
+            params.append(str(experience_id))
+        if experience_revision is not None:
+            query += " AND experience_revision=?"
+            params.append(int(experience_revision))
+        query += " ORDER BY experience_id, experience_revision, assist_profile, score DESC, duration_s ASC LIMIT ?"
+        params.append(int(limit))
+        return [dict(r) for r in db.execute(query, params).fetchall()]
+
+
 def catalog(path):
     with connection(path) as db:
         data = {
@@ -790,6 +1100,21 @@ def catalog(path):
                 ("assessments", "id DESC"),
             ]
         }
+        data["flight_sessions"] = [
+            dict(r)
+            for r in db.execute(
+                "SELECT s.*, r.flight_time_s, r.collisions, r.max_dist_m, r.max_alt_m, r.photo_count, r.final_state "
+                "FROM flight_sessions s LEFT JOIN flight_results r ON r.session_id=s.session_id "
+                "ORDER BY s.rowid DESC LIMIT 25"
+            )
+        ]
+        data["game_scores"] = [
+            dict(r)
+            for r in db.execute(
+                "SELECT * FROM game_scores WHERE opt_in=1 ORDER BY experience_id, experience_revision, score DESC, duration_s ASC LIMIT 40"
+            )
+        ]
+        data["schema_version"] = db.execute("PRAGMA user_version").fetchone()[0]
         mode = _get_mode(db)
         data["mode"] = mode
         data["flight_state"] = _get_flight_state(db)

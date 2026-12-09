@@ -81,7 +81,11 @@ var _last_academy_seq := -1
 var _last_copilot_seq := -1
 var _seen_command_id := ""
 var _applied_command_id := ""
+var _completed_command_ids: Dictionary = {}
 var _deferred_academy_state: Dictionary = {}
+var _session_running_sent := false
+var _session_result_sent := false
+var _last_photo_evidence: Array[Dictionary] = []
 var current_world_id := "LEGACY"
 var current_experience_id := ""
 var current_session_id := ""
@@ -342,6 +346,31 @@ func _smoke_test() -> void:
 			push_error("FLIGHT_4WORLD_SWITCH_FAILED")
 			get_tree().quit(22)
 			return
+	# SESSION-EXP00-A: Verify ACK & idempotent Result emission + reconnect duplicate immunity
+	var ack_test := _handle_academy_command({
+		"command_id": "cmd-sess-a1",
+		"session_id": "11111111-1111-4111-8111-111111111111",
+		"world_id": "ARENA",
+		"experience_id": "ARENA-GAME-001",
+		"operation_mode": "game",
+		"operation_mode_label": "GAME",
+		"scenario": "LIVRE",
+		"mission_title": "Arena Precision",
+		"game_time_limit_s": 120,
+	}, true)
+	var ack_dup := _handle_academy_command({
+		"command_id": "cmd-sess-a1",
+		"session_id": "11111111-1111-4111-8111-111111111111",
+		"world_id": "LEGACY",
+	}, true)
+	_emit_session_result("completed")
+	var first_res_ts := _session_result_sent
+	_emit_session_result("completed")
+	if ack_test != "loaded" or ack_dup != "duplicate" or str(academy.last_ack_payload.get("ack_state", "")) != "loaded" or not first_res_ts or str(academy.last_result_payload.get("session_id", "")) != "11111111-1111-4111-8111-111111111111":
+		push_error("FLIGHT_SESSION_ACK_RESULT_FAILED")
+		get_tree().quit(23)
+		return
+	_apply_academy_state({"operation_mode": "local", "operation_mode_label": "LOCAL", "scenario": "LIVRE", "experience_id": "", "session_id": ""}, true)
 	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
 	for i in range(4):
@@ -361,6 +390,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_WORLDS_EXP00_B_READY")
 	print("FLIGHT_WORLDS_EXP00_C_READY")
 	print("FLIGHT_WORLDS_EXP00_D_READY")
+	print("FLIGHT_SESSION_EXP00_A_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -523,8 +553,16 @@ func _capture_photo(dry_run: bool = false) -> void:
 	var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR").path_join("sessions").path_join(sess_slug)
 	DirAccess.make_dir_recursive_absolute(pic_dir)
 	var stamp := Time.get_datetime_string_from_system(false, true).replace(":", "-").replace(" ", "_")
-	var base := pic_dir.path_join("photo_%s_%03d" % [stamp, photo_count])
-	onboard_cam.capture_to_disk(base, _build_photo_metadata(), false)
+	var fname := "photo_%s_%03d" % [stamp, photo_count]
+	var base := pic_dir.path_join(fname)
+	var meta_done: Dictionary = await onboard_cam.capture_to_disk(base, _build_photo_metadata(), false)
+	if _last_photo_evidence.size() < 40:
+		_last_photo_evidence.append({
+			"kind": "photo",
+			"rel_path": "sessions/%s/%s.png" % [sess_slug, fname],
+			"sha256": str(meta_done.get("sha256", "")),
+			"meta": {"alt_m": meta_done.get("alt_m", 0.0), "gimbal_deg": meta_done.get("gimbal_deg", 0.0)},
+		})
 
 func _capture_dir_ready(dry_run: bool) -> bool:
 	return not dry_run and DisplayServer.get_name() != "headless"
@@ -576,6 +614,8 @@ func _toggle_record(dry_run: bool = false) -> void:
 			})
 
 func _reset_drone() -> void:
+	if _session_running_sent and not _session_result_sent and not current_session_id.is_empty():
+		_emit_session_result("aborted")
 	armed = false
 	airborne = false
 	flight_pause = false
@@ -851,21 +891,68 @@ func _check_no_land_zone(pos: Vector3) -> String:
 
 func _handle_academy_command(st: Dictionary, trigger_scenario: bool = true) -> String:
 	var cmd_id: String = str(st.get("command_id", ""))
-	if not cmd_id.is_empty() and cmd_id == _applied_command_id:
+	var sess_id: String = str(st.get("session_id", ""))
+	if not cmd_id.is_empty() and (cmd_id == _applied_command_id or _completed_command_ids.has(cmd_id)):
 		return "duplicate"
 	if trigger_scenario and (armed or airborne):
 		_deferred_academy_state = st.duplicate(true)
 		academy_session_state = "deferred"
+		academy.send_ack(sess_id, cmd_id, "deferred", "Aeronave armada ou em voo")
 		_toast("TROCA PENDENTE (DEFERRED) — POUSE E DESARME PARA APLICAR")
 		return "deferred"
-	_applied_command_id = cmd_id
-	_deferred_academy_state = {}
 	var target_world: String = str(st.get("world_id", ""))
 	if not target_world.is_empty() and target_world != current_world_id and not world_loader.custom_scene_locked:
-		_apply_world(target_world)
+		if not _apply_world(target_world):
+			academy_session_state = "failed"
+			academy.send_ack(sess_id, cmd_id, "rejected", "Mundo indisponível: " + target_world)
+			return "rejected"
+	_applied_command_id = cmd_id
+	if not cmd_id.is_empty():
+		_completed_command_ids[cmd_id] = true
+	_deferred_academy_state = {}
+	_session_running_sent = false
+	_session_result_sent = false
+	_last_photo_evidence = []
 	_apply_academy_state(st, trigger_scenario)
 	academy_session_state = "ready"
+	academy.send_ack(current_session_id, cmd_id, "loaded", current_world_id)
 	return "loaded"
+
+func _assist_profile_tag() -> String:
+	var m_tag: String = str(mode_names[mode]).to_lower()
+	return "%s_%s" % [m_tag, "gnss" if ops.gnss_enabled else "atti"]
+
+func _emit_session_result(final_state: String) -> void:
+	if _session_result_sent or current_session_id.is_empty():
+		return
+	_session_result_sent = true
+	academy_session_state = final_state
+	var ev_copy: Array[Dictionary] = []
+	for item in _last_photo_evidence:
+		ev_copy.append(item)
+	var payload := {
+		"session_id": current_session_id,
+		"contract_version": 2,
+		"rubric_version": "sim-v1",
+		"flight_time_s": snappedf(ops.flight_time_s, 0.01),
+		"collisions": ops.collisions,
+		"max_dist_m": snappedf(ops.max_dist_m, 0.01),
+		"max_alt_m": snappedf(ops.max_alt_m, 0.01),
+		"photo_count": photo_count,
+		"final_state": final_state,
+		"experience_id": current_experience_id,
+		"assist_profile": _assist_profile_tag(),
+		"objectives": {},
+		"evidence": ev_copy,
+	}
+	if game.active:
+		payload["score"] = game.score
+		payload["medal"] = game.medal
+		payload["objectives"] = {
+			"checkpoints_done": game.next_cp,
+			"checkpoints_total": game.checkpoints.size(),
+		}
+	academy.send_result(payload)
 
 func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void:
 	academy_mode = str(st.get("operation_mode", ""))
@@ -1169,6 +1256,7 @@ func _physics_process(dt: float) -> void:
 		elif g_event == "TIMEOUT":
 			sfx.play_event("medal")
 			_toast("TEMPO ESGOTADO • PONTUAÇÃO ENCERRADA • POUSE EM SEGURANÇA (MEDALHA %s • %d PTS)" % [game.medal, game.score])
+			_emit_session_result("timed_out")
 
 	last_input = raw_sticks if armed else Vector4.ZERO
 	var a := Vector4(_dead(last_input.x), _dead(last_input.y), _dead(last_input.z), _dead(last_input.w))
@@ -1226,23 +1314,34 @@ func _physics_process(dt: float) -> void:
 		airborne = drone.position.y > floor_y + 0.01
 	if drone.position.y >= MAX_ALT and velocity.y > 0:
 		velocity.y = 0
+	if not was_airborne and airborne and not _session_running_sent and not current_session_id.is_empty():
+		_session_running_sent = true
+		academy_session_state = "running"
+		academy.send_ack(current_session_id, _applied_command_id, "running", current_world_id)
 
 	if was_airborne and not airborne:
 		var summary := ops.build_debrief(dist_home, absf(prev_vel_y))
+		var should_complete_result := false
 		if game.active:
 			var g_summary := game.on_landing(dist_home, absf(prev_vel_y))
 			if not g_summary.is_empty():
 				summary = g_summary
 				ops.debrief_text = g_summary
 				sfx.play_event("medal")
+				should_complete_result = true
 		elif academy_mode == "course":
 			summary = "CURSO • %s • Fotos: %d" % [summary, photo_count]
 			ops.debrief_text = summary
+			should_complete_result = true
+		elif not current_session_id.is_empty():
+			should_complete_result = true
 		var nlz := _check_no_land_zone(drone.position)
 		if not nlz.is_empty():
 			summary = "ATENÇÃO: POUSO EM ZONA NÃO POUSÁVEL (%s)! • %s" % [nlz, summary]
 			ops.debrief_text = summary
 		_toast(summary)
+		if should_complete_result:
+			_emit_session_result("completed")
 		if ops.critical_autoland:
 			armed = false
 			ops.critical_autoland = false

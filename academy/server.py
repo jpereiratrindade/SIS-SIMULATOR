@@ -84,13 +84,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps(self.server.telemetry.snapshot(fstate)), "application/json")
         if path == "/api/worlds":
             return self.send(200, json.dumps(worlds.load_catalog()), "application/json")
+        if path == "/api/sessions":
+            payload = {
+                "status": "ok",
+                "sessions": store.list_sessions_and_results(self.server.db_path),
+                "ranking": store.list_game_ranking(self.server.db_path),
+            }
+            return self.send(200, json.dumps(payload), "application/json")
+        if path == "/sessions.json":
+            payload = {
+                "provenance": "simulated",
+                "sessions": store.list_sessions_and_results(self.server.db_path, limit=100),
+                "ranking": store.list_game_ranking(self.server.db_path, limit=100),
+            }
+            return self.send(
+                200,
+                json.dumps(payload, indent=2, ensure_ascii=False),
+                "application/json; charset=utf-8",
+                extra_headers={"Content-Disposition": 'attachment; filename="academy-sessoes-simuladas.json"'},
+            )
         if path == "/health":
             fstate = store.get_flight_state(self.server.db_path)
             payload = {
                 "status": "ok",
                 "mode": "local-demo",
                 "operation_mode": fstate["operation_mode"],
-                "version": "WORLDS-EXP00-D",
+                "version": "SESSION-EXP00-A",
                 "contract_version": fstate["contract_version"],
                 "world_id": fstate["world_id"],
                 "experience_id": fstate["experience_id"],
@@ -293,6 +312,23 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
                 return self.send(400, '{"status":"error"}', "application/json")
             return self.send(200, '{"status":"ok"}', "application/json")
+        if self.path in ("/api/flight-ack", "/api/flight-result"):
+            svc_hdr = self.headers.get("X-SIS-Service-Token") or ""
+            if not secrets.compare_digest(svc_hdr, self.server.service_token):
+                return self.send(403, '{"status":"error","error":"invalid service token"}', "application/json")
+            max_bytes = 8192 if self.path == "/api/flight-ack" else 32768
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= max_bytes or self.headers.get_content_type() != "application/json":
+                    raise ValueError("Requisição JSON inválida.")
+                payload = json.loads(self.rfile.read(size).decode("utf-8"))
+                if self.path == "/api/flight-ack":
+                    res = store.record_flight_ack(self.server.db_path, payload)
+                else:
+                    res = store.record_flight_result(self.server.db_path, payload)
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError, sqlite3.IntegrityError) as exc:
+                return self.send(400, json.dumps({"status": "error", "error": str(exc)}), "application/json")
+            return self.send(200, json.dumps(res), "application/json")
         if self.path != "/action":
             return self.send(
                 404,
@@ -333,6 +369,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def _load_or_create_service_token(db_path):
+    env_tok = (os.environ.get("SIS_ACADEMY_SERVICE_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    tok_path = Path(db_path).with_suffix(".service_token")
+    tok_path.parent.mkdir(parents=True, exist_ok=True)
+    tok = secrets.token_urlsafe(32)
+    if tok_path.exists():
+        existing = tok_path.read_text(encoding="utf-8").strip()
+        if existing:
+            tok = existing
+    tok_path.write_text(tok + "\n", encoding="utf-8")
+    try:
+        os.chmod(tok_path, 0o600)
+    except OSError:
+        pass
+    return tok
+
+
 def make_server(db_path, port=8796, initial_mode=None, host="127.0.0.1"):
     store.initialize(db_path)
     if initial_mode is not None:
@@ -341,6 +396,7 @@ def make_server(db_path, port=8796, initial_mode=None, host="127.0.0.1"):
     httpd.bind_host = host
     httpd.db_path = db_path
     httpd.token = secrets.token_urlsafe(32)
+    httpd.service_token = _load_or_create_service_token(db_path)
     httpd.telemetry = telemetry.TelemetryHub()
     return httpd
 

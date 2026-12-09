@@ -982,6 +982,21 @@ def render_worlds(data, token, monitor_url):
     active_eid = fstate.get("experience_id", "")
     cmd_short = (fstate.get("command_id") or "")[:8] or "—"
 
+    s_state = str(fstate.get("session_state", "idle"))
+    ack_labels = {
+        "requested": ("warn", "enviado — aguardando confirmação do Flight Lab"),
+        "deferred": ("warn", "deferred — aguardando pouso e desarme"),
+        "loading": ("accent", "carregando mundo"),
+        "ready": ("ok", "pronto no Flight Lab"),
+        "running": ("ok", "voando"),
+        "completed": ("ok", "concluído"),
+        "timed_out": ("warn", "tempo esgotado"),
+        "aborted": ("warn", "abortado"),
+        "failed": ("err", "erro de carregamento"),
+        "idle": ("muted", "ocioso"),
+    }
+    ack_cls, ack_txt = ack_labels.get(s_state, ("", s_state))
+
     status_strip = (
         '<section class="card">'
         '<div class="card-head"><h2>Sessão e contrato v2 ativos</h2>'
@@ -989,7 +1004,7 @@ def render_worlds(data, token, monitor_url):
         '<div class="action-row">'
         f'<span class="pill ok">Mundo: <strong>{esc(active_wid)}</strong> (rev {int(fstate.get("world_revision", 1))})</span>'
         f'<span class="pill">Experiência: <code>{esc(active_eid or "livre/legado")}</code></span>'
-        f'<span class="pill">Estado: {esc(fstate.get("session_state", "idle"))}</span>'
+        f'<span class="pill {ack_cls}">Flight Lab: {esc(ack_txt)}</span>'
         f'<span class="pill">CMD UUID: <code>{esc(cmd_short)}</code></span>'
         "</div>"
         '<p class="muted" style="margin:8px 0 0;font-size:0.82rem">Trocas de mundo ou experiência só ocorrem no Flight Lab com o drone em solo e desarmado (em voo ficam em estado <code>deferred</code>).</p>'
@@ -1199,9 +1214,40 @@ def render_reports(data):
     export_card = (
         '<section class="card">'
         '<div class="card-head"><h2>Exportação e impressão local</h2>'
-        '<a class="btn primary" href="/reports.csv">Baixar relatório CSV</a></div>'
-        '<p class="muted">Relatório consolidado apenas com registros locais experimentais (autodeclarações e observações manuais). Use Ctrl+P no navegador para salvar em PDF.</p>'
+        '<div class="action-row">'
+        '<a class="btn primary" href="/reports.csv">Baixar relatório CSV</a>'
+        '<a class="btn" href="/sessions.json">Exportar sessões JSON</a>'
+        '</div></div>'
+        '<p class="muted">Relatório consolidado apenas com registros locais experimentais (autodeclarações, observações manuais e resumos simulados). Use Ctrl+P no navegador para salvar em PDF.</p>'
         "</section>"
+    )
+
+    sess_rows = []
+    for s in data.get("flight_sessions", []):
+        ftime = f'{float(s.get("flight_time_s") or 0.0):.1f}s' if s.get("final_state") else "—"
+        cols = str(int(s.get("collisions") or 0)) if s.get("final_state") else "—"
+        sess_rows.append(
+            "<tr>"
+            f'<td><code>{esc(s["session_id"][:8])}</code></td>'
+            f'<td>{esc(s["operation_mode"])}</td>'
+            f'<td><code>{esc(s["world_id"])}</code></td>'
+            f'<td><code>{esc(s.get("experience_id") or s["scenario"])}</code></td>'
+            f'<td><span class="pill">{esc(s["state"])}</span></td>'
+            f'<td class="mono">{esc(ftime)}</td>'
+            f'<td class="mono">{esc(cols)}</td>'
+            "</tr>"
+        )
+    t_sessions = (
+        '<section class="card"><div class="card-head"><h2>Sessões recentes do Flight Lab (proveniência simulada)</h2>'
+        f'<span class="mono muted">Schema v{int(data.get("schema_version", 2))}</span></div>'
+        + (
+            '<div class="table-wrap"><table><thead><tr>'
+            "<th>Sessão</th><th>Modo</th><th>Mundo</th><th>Experiência/Cenário</th><th>Estado</th><th>Tempo voo</th><th>Colisões</th>"
+            f'</tr></thead><tbody>{"".join(sess_rows)}</tbody></table></div>'
+            if sess_rows
+            else '<p class="muted">Nenhuma sessão de simulador registrada ainda.</p>'
+        )
+        + "</section>"
     )
 
     t_courses = (
@@ -1219,7 +1265,7 @@ def render_reports(data):
         + (f'<div class="table-wrap"><table><thead><tr><th>Aluno</th><th>Curso</th><th>Turma</th><th>Autodeclarações</th><th>Progresso</th><th>Última avaliação manual</th></tr></thead><tbody>{"".join(student_rows)}</tbody></table></div>' if student_rows else '<p class="muted">Sem matrículas registradas.</p>')
         + "</section>"
     )
-    return export_card + f'<div class="grid-2">{t_courses}{t_cohorts}</div>' + t_students
+    return export_card + f'<div class="grid-2">{t_courses}{t_cohorts}</div>' + t_students + t_sessions
 
 
 def _csv_safe(value):
