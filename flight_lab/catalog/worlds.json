@@ -33,17 +33,17 @@
       "world_id": "PAMPA",
       "revision": 1,
       "title": "Horizontes do Pampa",
-      "description": "Paisagem campestre sul-brasileira com potreiros, açude visual, referências campestres e rebanho bovino identificável.",
+      "description": "Paisagem campestre sul-brasileira com potreiros, açude visual não pousável, referências campeiras e 17 bovinos identificáveis.",
       "implementation": "res://worlds/pampa/world.gd",
       "coordinate_system": "godot_local_y_up_m",
       "bounds_m": {"min": [-200.0, 0.0, -200.0], "max": [200.0, 80.0, 200.0]},
       "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
-      "capabilities": ["flight", "photo", "flat_ground"],
+      "capabilities": ["flight", "photo", "flat_ground", "targets", "no_land_zones"],
       "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH"],
       "targets": [
         {"id": "bovine_017", "type": "bovine", "label": "Bovino com pelagem escura e marca clara"}
       ],
-      "status": "planned"
+      "status": "ready"
     },
     {
       "world_id": "FARM",

@@ -312,7 +312,7 @@ def _get_flight_state(db):
 
     return {
         "status": "ok",
-        "version": "WORLDS-EXP00-B",
+        "version": "WORLDS-EXP00-C",
         "operation_mode": mode,
         "operation_mode_label": MODE_LABELS.get(mode, "LOCAL"),
         "game_time_limit_s": time_limit,

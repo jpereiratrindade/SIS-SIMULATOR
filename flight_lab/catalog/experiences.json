@@ -182,6 +182,24 @@
       "status": "ready"
     },
     {
+      "experience_id": "PAMPA-DEMO-001",
+      "revision": 1,
+      "world_id": "PAMPA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["demo", "local"],
+      "title": "Horizontes do Pampa · Voo livre",
+      "summary": "Sobrevoo em campo nativo com dois potreiros, capão, galpão, açude visual e rebanho de 17 bovinos.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 0, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "free_flight", "points": 0}
+      ],
+      "requires": ["flight", "photo", "targets"],
+      "status": "ready"
+    },
+    {
       "experience_id": "PAMPA-GAME-001",
       "revision": 1,
       "world_id": "PAMPA",

@@ -46,7 +46,7 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
         self.assertEqual(w_ids, ["LEGACY", "ARENA", "PAMPA", "FARM"])
         self.assertTrue(cat["worlds_by_id"]["LEGACY"]["playable"])
         self.assertTrue(cat["worlds_by_id"]["ARENA"]["playable"])
-        self.assertFalse(cat["worlds_by_id"]["PAMPA"]["playable"])
+        self.assertTrue(cat["worlds_by_id"]["PAMPA"]["playable"])
         self.assertFalse(cat["worlds_by_id"]["FARM"]["playable"])
 
         # Reject traversal path
@@ -101,7 +101,7 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
 
         # Planned / unknown worlds & experiences must return 400 and preserve current state
         for action, field, val in [
-            ("launch_world", "world_id", "PAMPA"),
+            ("launch_world", "world_id", "FARM"),
             ("launch_world", "world_id", "NO_SUCH_WORLD"),
             ("launch_experience", "experience_id", "PAMPA-GAME-001"),
             ("launch_experience", "experience_id", "NO_SUCH_EXP"),
@@ -171,3 +171,16 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
             game_html = r.read().decode("utf-8")
         for eid in ("ARENA-GAME-001", "ARENA-GAME-002", "ARENA-GAME-003"):
             self.assertIn(eid, game_html)
+
+    def test_pampa_world_and_demo_experience(self):
+        cat = worlds.load_catalog()
+        pampa = cat["worlds_by_id"]["PAMPA"]
+        self.assertEqual(pampa["status"], "ready")
+        self.assertIn("targets", pampa["capabilities"])
+        self.assertIn("no_land_zones", pampa["capabilities"])
+
+        self._post("launch_experience", experience_id="PAMPA-DEMO-001", mode="demo", next="/worlds")
+        st = self._get_json("/api/flight-state")
+        self.assertEqual(st["world_id"], "PAMPA")
+        self.assertEqual(st["experience_id"], "PAMPA-DEMO-001")
+        self.assertEqual(st["operation_mode"], "demo")

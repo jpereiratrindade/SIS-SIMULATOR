@@ -8,6 +8,7 @@ const AcademySync = preload("res://academy_sync.gd")
 const GameMode = preload("res://game_mode.gd")
 const SoundFX = preload("res://sound_fx.gd")
 const WorldLoader = preload("res://world_loader.gd")
+const OnboardCamera = preload("res://onboard_camera.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -28,6 +29,7 @@ var academy: AcademySync = AcademySync.new()
 var game: GameMode = GameMode.new()
 var sfx: SoundFX = SoundFX.new()
 var world_loader: WorldLoader = WorldLoader.new()
+var onboard_cam: OnboardCamera = OnboardCamera.new()
 
 var last_view := -1
 var orbit_angle := 0.0
@@ -82,6 +84,10 @@ var _applied_command_id := ""
 var _deferred_academy_state: Dictionary = {}
 var current_world_id := "LEGACY"
 var current_experience_id := ""
+var current_session_id := ""
+var world_targets: Array[Dictionary] = []
+var world_plots: Array[Dictionary] = []
+var world_no_land_zones: Array[Dictionary] = []
 var academy_session_state := "idle"
 var copilot_callout := ""
 var copilot_callout_timer := 0.0
@@ -92,6 +98,7 @@ func _ready() -> void:
 	add_child(game)
 	add_child(sfx)
 	add_child(world_loader)
+	add_child(onboard_cam)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -235,9 +242,9 @@ func _smoke_test() -> void:
 			return
 	_apply_world("LEGACY")
 	# W05: Invalid or planned worlds must reject safely keeping previous world
-	var bad_pampa := world_loader.load_world("PAMPA")
+	var bad_planned := world_loader.load_world("FARM")
 	var bad_unknown := world_loader.load_world("NO_SUCH_WORLD")
-	if bool(bad_pampa.get("ok", false)) or bool(bad_unknown.get("ok", false)) or current_world_id != "LEGACY":
+	if bool(bad_planned.get("ok", false)) or bool(bad_unknown.get("ok", false)) or current_world_id != "LEGACY":
 		push_error("FLIGHT_WORLD_REJECT_FAILED")
 		get_tree().quit(12)
 		return
@@ -290,6 +297,33 @@ func _smoke_test() -> void:
 		get_tree().quit(16)
 		return
 	_apply_academy_state({"operation_mode": "local", "operation_mode_label": "LOCAL", "scenario": "LIVRE", "experience_id": ""}, true)
+	# WORLDS-EXP00-C: PAMPA world + 17 bovines + no-land pond + OnboardCamera pose/footprint/SHA-256
+	if not _apply_world("PAMPA") or world_targets.size() < 17 or world_no_land_zones.size() < 1 or _check_no_land_zone(Vector3(-42.0, 0.25, -54.0)).is_empty():
+		push_error("FLIGHT_PAMPA_WORLD_FAILED")
+		get_tree().quit(17)
+		return
+	var found_b017 := false
+	for tgt in world_targets:
+		if str(tgt.get("id", "")) == "bovine_017":
+			found_b017 = true
+			break
+	if not found_b017:
+		push_error("FLIGHT_PAMPA_TARGET_MISSING")
+		get_tree().quit(18)
+		return
+	onboard_cam.sync_pose(Vector3(10.0, 20.25, -30.0), 0.2, -90.0, 2.0)
+	var fp_ob := onboard_cam.estimate_ground_footprint(20.0, -90.0, 40.0, Vector3(10.0, 20.25, -30.0), 0.2, world_plots)
+	var sha_tmp_path := "user://smoke_photo_test.bin"
+	var tf := FileAccess.open(sha_tmp_path, FileAccess.WRITE)
+	if tf != null:
+		tf.store_string("sis-simulator-onboard-smoke")
+		tf.close()
+	var sha_hex := onboard_cam.compute_file_sha256(sha_tmp_path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(sha_tmp_path))
+	if not bool(fp_ob.get("nadir_mode", false)) or float(fp_ob.get("gsd_cm_px", 0.0)) <= 0.0 or sha_hex.length() != 64:
+		push_error("FLIGHT_ONBOARD_CAMERA_FAILED")
+		get_tree().quit(19)
+		return
 	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
 	for i in range(4):
@@ -307,6 +341,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_AUDIO_READY")
 	print("FLIGHT_WORLDS_EXP00_A_READY")
 	print("FLIGHT_WORLDS_EXP00_B_READY")
+	print("FLIGHT_WORLDS_EXP00_C_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -461,29 +496,41 @@ func _capture_photo(dry_run: bool = false) -> void:
 		_toast("FOTO #%d (+%d PTS GAME!)" % [photo_count, g_bonus])
 	else:
 		_toast("FOTO #%d CAPTURADA" % photo_count)
-	if dry_run or DisplayServer.get_name() == "headless":
+	if not _capture_dir_ready(dry_run):
+		var meta_only: Dictionary = _build_photo_metadata()
+		onboard_cam.capture_to_disk("", meta_only, true)
 		return
-	var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR")
+	var sess_slug: String = current_session_id if not current_session_id.is_empty() else "local"
+	var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR").path_join("sessions").path_join(sess_slug)
 	DirAccess.make_dir_recursive_absolute(pic_dir)
 	var stamp := Time.get_datetime_string_from_system(false, true).replace(":", "-").replace(" ", "_")
-	var base := pic_dir.path_join("rc2_%s_%03d" % [stamp, photo_count])
-	var tex := get_viewport().get_texture()
-	if tex != null:
-		var img := tex.get_image()
-		if img != null:
-			img.save_png(base + ".png")
-	_save_media_json(base + ".json", {
+	var base := pic_dir.path_join("photo_%s_%03d" % [stamp, photo_count])
+	onboard_cam.capture_to_disk(base, _build_photo_metadata(), false)
+
+func _capture_dir_ready(dry_run: bool) -> bool:
+	return not dry_run and DisplayServer.get_name() != "headless"
+
+func _build_photo_metadata() -> Dictionary:
+	var alt_m: float = snappedf(drone.position.y - floor_y, 0.01)
+	var fov_now: float = clampf(80.0 / maxf(zoom_factor, 1.0), 16.0, 80.0)
+	var fp: Dictionary = onboard_cam.estimate_ground_footprint(alt_m, gimbal_deg, fov_now, drone.position, heading, world_plots)
+	return {
 		"type": "photo",
 		"index": photo_count,
+		"session_id": current_session_id,
+		"world_id": current_world_id,
+		"world_revision": world_loader.current_revision,
+		"experience_id": current_experience_id,
 		"scenario": ops.scenario,
-		"alt_m": snappedf(drone.position.y - floor_y, 0.1),
-		"pos": [snappedf(drone.position.x, 0.1), snappedf(drone.position.z, 0.1)],
+		"alt_m": alt_m,
+		"pos": [snappedf(drone.position.x, 0.01), snappedf(drone.position.z, 0.01)],
 		"heading_deg": roundi(fposmod(rad_to_deg(-heading), 360.0)),
 		"gimbal_deg": snappedf(gimbal_deg, 0.1),
 		"zoom_factor": snappedf(zoom_factor, 0.1),
 		"wind_ms": snappedf(ops.wind_speed_ms, 0.1),
 		"battery_pct": snappedf(ops.battery_pct, 0.1),
-	})
+		"footprint": fp,
+	}
 
 func _toggle_record(dry_run: bool = false) -> void:
 	ops.camera_mode = "VIDEO"
@@ -761,8 +808,27 @@ func _apply_world(world_id: String) -> bool:
 		ops.obstacles = typed_obs
 	else:
 		ops.obstacles = []
+	world_targets = _extract_typed_dicts(res.get("targets", []))
+	world_plots = _extract_typed_dicts(res.get("plots", []))
+	world_no_land_zones = _extract_typed_dicts(res.get("no_land_zones", []))
 	world_loader.set_home_marker(home_pos)
 	return true
+
+func _extract_typed_dicts(raw_val: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if raw_val is Array:
+		for item in raw_val:
+			if item is Dictionary:
+				out.append(item)
+	return out
+
+func _check_no_land_zone(pos: Vector3) -> String:
+	for z in world_no_land_zones:
+		var c: Vector3 = z.get("center", Vector3.ZERO)
+		var r: float = float(z.get("radius", 0.0))
+		if Vector2(pos.x - c.x, pos.z - c.z).length() <= r:
+			return str(z.get("name", "Zona não pousável"))
+	return ""
 
 func _handle_academy_command(st: Dictionary, trigger_scenario: bool = true) -> String:
 	var cmd_id: String = str(st.get("command_id", ""))
@@ -789,6 +855,7 @@ func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void
 	academy_course = str(st.get("course_title", ""))
 	academy_student = str(st.get("student_alias", ""))
 	current_experience_id = str(st.get("experience_id", ""))
+	current_session_id = str(st.get("session_id", ""))
 	var limit_s: float = float(st.get("game_time_limit_s", 120.0))
 	game.configure_for_experience(current_experience_id, academy_mode, limit_s)
 	if trigger_scenario:
@@ -1152,6 +1219,10 @@ func _physics_process(dt: float) -> void:
 		elif academy_mode == "course":
 			summary = "CURSO • %s • Fotos: %d" % [summary, photo_count]
 			ops.debrief_text = summary
+		var nlz := _check_no_land_zone(drone.position)
+		if not nlz.is_empty():
+			summary = "ATENÇÃO: POUSO EM ZONA NÃO POUSÁVEL (%s)! • %s" % [nlz, summary]
+			ops.debrief_text = summary
 		_toast(summary)
 		if ops.critical_autoland:
 			armed = false
@@ -1290,6 +1361,7 @@ func _physics_process(dt: float) -> void:
 	touch_ui.update_state(snap)
 
 func _update_camera(dt: float) -> void:
+	onboard_cam.sync_pose(drone.position, heading, gimbal_deg, zoom_factor)
 	body.visible = view != 1
 	var snap := last_view != view
 	last_view = view
