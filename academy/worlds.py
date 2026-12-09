@@ -131,6 +131,38 @@ def validate_catalog(worlds_doc, experiences_doc):
         if not isinstance(reqs, list):
             raise ValueError(f"Invalid requires for {eid}")
 
+        env = e.get("environment")
+        if env is not None:
+            if not isinstance(env, dict):
+                raise ValueError(f"Invalid environment for {eid}")
+            if "wind_level" in env:
+                wl = env["wind_level"]
+                if isinstance(wl, bool) or not isinstance(wl, int) or not 0 <= wl <= 3:
+                    raise ValueError(f"Invalid wind_level for {eid}")
+            if "gnss_enabled" in env and not isinstance(env["gnss_enabled"], bool):
+                raise ValueError(f"Invalid gnss_enabled for {eid}")
+
+        cps = e.get("checkpoints")
+        if cps is not None:
+            if not isinstance(cps, list) or not cps:
+                raise ValueError(f"Checkpoints for {eid} must be a non-empty list.")
+            wb_min = world["bounds_m"]["min"]
+            wb_max = world["bounds_m"]["max"]
+            for idx, cp in enumerate(cps):
+                if not isinstance(cp, dict):
+                    raise ValueError(f"Checkpoint {idx} for {eid} must be an object.")
+                pos = _check_vec3(cp.get("pos"), f"{eid}.checkpoints[{idx}].pos")
+                if not (wb_min[0] <= pos[0] <= wb_max[0] and wb_min[1] <= pos[1] <= wb_max[1] and wb_min[2] <= pos[2] <= wb_max[2]):
+                    raise ValueError(f"Checkpoint {idx} for {eid} outside world bounds.")
+                if pos[1] < 1.5:
+                    raise ValueError(f"Checkpoint {idx} for {eid} altitude < 1.5 m.")
+                rot_y = cp.get("rot_y")
+                if isinstance(rot_y, bool) or not isinstance(rot_y, (int, float)) or not math.isfinite(float(rot_y)):
+                    raise ValueError(f"Invalid rot_y at checkpoint {idx} for {eid}")
+                rad = cp.get("radius")
+                if isinstance(rad, bool) or not isinstance(rad, (int, float)) or not math.isfinite(float(rad)) or not 1.2 <= float(rad) <= 5.0:
+                    raise ValueError(f"Invalid radius at checkpoint {idx} for {eid}")
+
         caps = set(world.get("capabilities", []))
         item = dict(e)
         item["world_title"] = world["title"]

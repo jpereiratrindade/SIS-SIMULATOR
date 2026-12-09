@@ -753,6 +753,8 @@ def render_game(data, token, monitor_url):
     fstate = data.get("flight_state", {})
     op_mode = data.get("mode", "local")
     active_scen = fstate.get("scenario", "LIVRE")
+    active_eid = fstate.get("experience_id", "")
+    cat = worlds.load_catalog()
 
     rules_card = (
         '<section class="card">'
@@ -760,16 +762,58 @@ def render_game(data, token, monitor_url):
         f'<span class="pill {"ok" if op_mode == "game" else "warn"}">'
         f'{"MODO GAME ATIVO NO FLIGHT LAB" if op_mode == "game" else "Clique em Jogar para ativar o Modo Game"}'
         "</span></div>"
-        '<p class="muted">Ao iniciar qualquer circuito abaixo, o Flight Lab exibe <strong>5 anéis luminosos 3D</strong> no campo experimental, ativa o cronômetro de <strong>120 segundos</strong> e calcula sua pontuação ao vivo.</p>'
+        '<p class="muted">Cada circuito abaixo configura o mundo, o vento e os portais 3D parametrizados no Flight Lab. Atravesse os anéis na ordem exata, capture fotos e pouse no Home Pad.</p>'
         '<div class="kpi-grid">'
         '<article class="kpi-card"><span class="kpi-value">+150</span><span class="kpi-label">Por checkpoint 3D</span></article>'
         '<article class="kpi-card"><span class="kpi-value">+50</span><span class="kpi-label">Por foto aérea (até 4)</span></article>'
         '<article class="kpi-card"><span class="kpi-value">+250</span><span class="kpi-label">Pouso no alvo (&lt;1.8m)</span></article>'
         '<article class="kpi-card"><span class="kpi-value">-150</span><span class="kpi-label">Penalidade por colisão</span></article>'
         "</div>"
-        '<p class="muted" style="margin:0"><strong>Medalhas:</strong> Ouro &ge; 1000 pts · Prata &ge; 700 pts · Bronze &ge; 400 pts (mais +2 pts por segundo restante no cronômetro).</p>'
+        '<p class="muted" style="margin:0"><strong>Medalhas:</strong> proporcionais ao número de portais (padrão 5 anéis: Ouro &ge; 1000, Prata &ge; 700, Bronze &ge; 400; +2 pts por segundo restante).</p>'
         "</section>"
     )
+
+    diff_meta = {
+        "basic": ("ok", "Básico"),
+        "intermediate": ("warn", "Intermediário"),
+        "advanced": ("err", "Avançado"),
+    }
+    wind_names = {0: "Calmo (0 m/s)", 1: "Brisa (4 m/s)", 2: "Moderado (8 m/s)", 3: "Forte (12 m/s)"}
+
+    game_exps = [
+        e for e in cat["experiences"]
+        if e.get("playable") and "game" in e.get("allowed_modes", [])
+    ]
+    exp_cards = []
+    for e in game_exps:
+        eid = e["experience_id"]
+        badge_cls, diff_lbl = diff_meta.get(e.get("difficulty", "basic"), ("accent", e.get("difficulty", "")))
+        n_cps = len(e.get("checkpoints", []))
+        dur_s = int(e.get("duration_s", 120))
+        wind_lv = int((e.get("environment") or {}).get("wind_level", 0))
+        is_live = op_mode == "game" and active_eid == eid
+        exp_cards.append(
+            '<article class="card">'
+            f'<div class="card-head"><h2>{esc(e["title"])}</h2>'
+            f'<span class="pill {badge_cls}">{esc(diff_lbl)}</span></div>'
+            f'<p class="muted">{esc(e.get("summary", ""))}</p>'
+            '<div class="mission-meta">'
+            f'<div><strong>Mundo:</strong> <code>{esc(e["world_id"])}</code> · <strong>Portais:</strong> {n_cps} · <strong>Tempo:</strong> {"Sem limite" if dur_s == 0 else f"{dur_s}s"}</div>'
+            f'<div><strong>Vento:</strong> {esc(wind_names.get(wind_lv, str(wind_lv)))} · <strong>ID:</strong> <code>{esc(eid)}</code>'
+            + (' · <span class="pill ok">Ativo agora</span>' if is_live else "")
+            + "</div></div>"
+            '<div class="action-row">'
+            + form_box(
+                token,
+                "launch_experience",
+                hidden("mode", "game") + hidden("experience_id", eid),
+                "Jogar no Flight Lab",
+                next_path="/game",
+                btn_class="btn primary",
+            )
+            + f'<a class="btn" href="{esc(monitor_url)}" target="_blank" rel="noopener noreferrer">Monitor RC 2 ↗</a>'
+            + "</div></article>"
+        )
 
     circuits = [
         (
@@ -777,7 +821,7 @@ def render_game(data, token, monitor_url):
             "Circuito Slalom & Torre (Brisa 4 m/s)",
             "ok",
             "Padrão",
-            "Traçado completo pelos 5 anéis ao redor da Torre de 14 m. Ideal para bater recorde de tempo + 4 fotos.",
+            "Traçado clássico pelos 5 anéis ao redor da Torre de 14 m no campo original.",
         ),
         (
             "VENTO_RTH",
@@ -795,10 +839,10 @@ def render_game(data, token, monitor_url):
         ),
     ]
 
-    cards = []
+    legacy_cards = []
     for code, title, badge_cls, diff, desc in circuits:
-        is_live = op_mode == "game" and active_scen == code
-        cards.append(
+        is_live = op_mode == "game" and not active_eid and active_scen == code
+        legacy_cards.append(
             '<article class="card">'
             f'<div class="card-head"><h2>{esc(title)}</h2>'
             f'<span class="pill {badge_cls}">{esc(diff)}</span></div>'
@@ -811,15 +855,20 @@ def render_game(data, token, monitor_url):
                 token,
                 "launch_mission",
                 hidden("mode", "game") + hidden("scenario", code),
-                "Jogar no Flight Lab",
+                "Jogar circuito clássico",
                 next_path="/game",
-                btn_class="btn primary",
+                btn_class="btn",
             )
-            + f'<a class="btn" href="{esc(monitor_url)}" target="_blank" rel="noopener noreferrer">Monitor RC 2 ↗</a>'
             + "</div></article>"
         )
 
-    return rules_card + f'<div class="grid-3">{"".join(cards)}</div>'
+    return (
+        rules_card
+        + '<h2 style="margin:14px 0 10px">Circuitos parametrizados (SISTER Arena e Legado)</h2>'
+        + f'<div class="grid-2">{"".join(exp_cards)}</div>'
+        + '<h2 style="margin:18px 0 10px">Circuitos clássicos (Modo Legado)</h2>'
+        + f'<div class="grid-3">{"".join(legacy_cards)}</div>'
+    )
 
 
 def _copilot_btn(token, kind, label, value="", message="", btn_class="btn"):
@@ -995,6 +1044,9 @@ def render_worlds(data, token, monitor_url):
             btn = form_box(token, "launch_experience", hidden("experience_id", eid), "Iniciar experiência", next_path="/worlds", btn_class="btn primary")
         else:
             btn = '<button type="button" class="btn" disabled>Capacidades pendentes</button>'
+        dur_lbl = "Sem limite" if int(e["duration_s"]) == 0 else f'{int(e["duration_s"])}s'
+        cp_count = len(e.get("checkpoints", []))
+        cp_meta = f' · <strong>Portais:</strong> {cp_count}' if cp_count else ""
         exp_cards.append(
             '<article class="card">'
             f'<div class="card-head"><h2>{esc(e["title"])}</h2>'
@@ -1002,7 +1054,7 @@ def render_worlds(data, token, monitor_url):
             f'<p class="muted">{esc(e.get("summary", ""))}</p>'
             '<div class="mission-meta">'
             f'<div><strong>ID:</strong> <code>{esc(eid)}</code> · <strong>Mundo:</strong> <code>{esc(e["world_id"])}</code></div>'
-            f'<div><strong>Cenário:</strong> <code>{esc(e["scenario"])}</code> · <strong>Modos:</strong> {esc(", ".join(e["allowed_modes"]))} · <strong>Duração:</strong> {int(e["duration_s"])}s</div>'
+            f'<div><strong>Cenário:</strong> <code>{esc(e["scenario"])}</code> · <strong>Modos:</strong> {esc(", ".join(e["allowed_modes"]))} · <strong>Duração:</strong> {dur_lbl}{cp_meta}</div>'
             f'<div><strong>Requisitos:</strong> {esc(", ".join(e.get("requires", [])))}</div>'
             "</div>"
             f'<div class="action-row">{btn}</div>'

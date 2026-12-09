@@ -220,7 +220,8 @@ def _set_flight_mission(
     _set_setting(db, "active_session_id", sess_id)
     _set_setting(db, "active_session_state", "requested")
     if duration_s is not None:
-        _set_setting(db, "game_time_limit_s", str(max(30, int(duration_s))))
+        dur_int = int(duration_s)
+        _set_setting(db, "game_time_limit_s", "0" if dur_int <= 0 else str(max(30, dur_int)))
     return _bump_command_seq(db)
 
 
@@ -311,7 +312,7 @@ def _get_flight_state(db):
 
     return {
         "status": "ok",
-        "version": "WORLDS-EXP00-A",
+        "version": "WORLDS-EXP00-B",
         "operation_mode": mode,
         "operation_mode_label": MODE_LABELS.get(mode, "LOCAL"),
         "game_time_limit_s": time_limit,

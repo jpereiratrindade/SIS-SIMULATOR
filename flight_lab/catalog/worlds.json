@@ -10,7 +10,7 @@
       "coordinate_system": "godot_local_y_up_m",
       "bounds_m": {"min": [-200.0, 0.0, -200.0], "max": [200.0, 120.0, 200.0]},
       "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
-      "capabilities": ["flight", "photo", "flat_ground", "obstacles"],
+      "capabilities": ["flight", "photo", "flat_ground", "obstacles", "checkpoints"],
       "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH", "FALHA_GNSS", "BATERIA_CRITICA", "VLOS_NOSE_IN"],
       "targets": [],
       "status": "ready"
@@ -24,10 +24,10 @@
       "coordinate_system": "godot_local_y_up_m",
       "bounds_m": {"min": [-50.0, 0.0, -50.0], "max": [50.0, 60.0, 50.0]},
       "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
-      "capabilities": ["flight", "photo", "flat_ground", "arena_pad"],
+      "capabilities": ["flight", "photo", "flat_ground", "arena_pad", "checkpoints"],
       "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH", "FALHA_GNSS"],
       "targets": [],
-      "status": "experimental"
+      "status": "ready"
     },
     {
       "world_id": "PAMPA",

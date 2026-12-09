@@ -49,10 +49,17 @@
       "difficulty": "basic",
       "duration_s": 120,
       "environment": {"wind_level": 1, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [0.0, 5.0, -12.0], "rot_y": 0.0, "radius": 2.35},
+        {"pos": [-7.0, 7.5, -24.0], "rot_y": 25.0, "radius": 2.35},
+        {"pos": [9.5, 13.0, -28.0], "rot_y": -65.0, "radius": 2.35},
+        {"pos": [0.0, 9.5, -44.0], "rot_y": 15.0, "radius": 2.35},
+        {"pos": [-4.0, 5.5, -18.0], "rot_y": -20.0, "radius": 2.35}
+      ],
       "objectives": [
         {"id": "o1", "type": "checkpoints_5", "points": 750}
       ],
-      "requires": ["flight", "photo"],
+      "requires": ["flight", "photo", "checkpoints"],
       "status": "ready"
     },
     {
@@ -71,7 +78,108 @@
         {"id": "o1", "type": "free_flight", "points": 0}
       ],
       "requires": ["flight", "arena_pad"],
-      "status": "experimental"
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-GAME-001",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "SISTER Arena · Piloto de precisão",
+      "summary": "Circuito de 5 portais amplos no eixo da pista para domínio de alinhamento e pouso.",
+      "difficulty": "basic",
+      "duration_s": 120,
+      "environment": {"wind_level": 0, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [0.0, 4.5, -12.0], "rot_y": 0.0, "radius": 2.4},
+        {"pos": [10.0, 6.5, -22.0], "rot_y": -30.0, "radius": 2.4},
+        {"pos": [0.0, 9.0, -34.0], "rot_y": 0.0, "radius": 2.4},
+        {"pos": [-10.0, 6.5, -22.0], "rot_y": 30.0, "radius": 2.4},
+        {"pos": [0.0, 4.5, -16.0], "rot_y": 0.0, "radius": 2.4}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "checkpoints_5", "points": 750}
+      ],
+      "requires": ["flight", "arena_pad", "checkpoints"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-GAME-002",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "SISTER Arena · Slalom 3D",
+      "summary": "Zigue-zague rápido em 7 portais com variação lateral e de altitude em 150 s.",
+      "difficulty": "intermediate",
+      "duration_s": 150,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [-8.0, 4.5, -10.0], "rot_y": 20.0, "radius": 2.25},
+        {"pos": [9.0, 7.0, -18.0], "rot_y": -25.0, "radius": 2.25},
+        {"pos": [-14.0, 10.5, -26.0], "rot_y": 35.0, "radius": 2.25},
+        {"pos": [14.0, 13.5, -34.0], "rot_y": -40.0, "radius": 2.25},
+        {"pos": [0.0, 11.0, -40.0], "rot_y": 0.0, "radius": 2.25},
+        {"pos": [-12.0, 8.0, -30.0], "rot_y": 25.0, "radius": 2.25},
+        {"pos": [0.0, 5.0, -14.0], "rot_y": 0.0, "radius": 2.25}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "checkpoints_7", "points": 1050}
+      ],
+      "requires": ["flight", "arena_pad", "checkpoints"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-GAME-003",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "SISTER Arena · Circuito com vento",
+      "summary": "Circuito de 5 portais sob vento moderado (8 m/s) exigindo correção contínua de deriva.",
+      "difficulty": "advanced",
+      "duration_s": 150,
+      "environment": {"wind_level": 2, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [0.0, 5.5, -14.0], "rot_y": 0.0, "radius": 2.3},
+        {"pos": [16.0, 8.0, -20.0], "rot_y": -55.0, "radius": 2.3},
+        {"pos": [18.0, 11.5, -34.0], "rot_y": -15.0, "radius": 2.3},
+        {"pos": [-16.0, 11.5, -34.0], "rot_y": 45.0, "radius": 2.3},
+        {"pos": [-12.0, 6.0, -16.0], "rot_y": 20.0, "radius": 2.3}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "checkpoints_5", "points": 750}
+      ],
+      "requires": ["flight", "arena_pad", "checkpoints"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-COURSE-001",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["course"],
+      "title": "SISTER Arena · Coordenação e trajetória",
+      "summary": "Treino guiado em 4 portais sem limite de tempo para coordenação de yaw, roll e altitude.",
+      "difficulty": "basic",
+      "duration_s": 0,
+      "environment": {"wind_level": 0, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [0.0, 4.0, -10.0], "rot_y": 0.0, "radius": 2.5},
+        {"pos": [8.0, 5.5, -20.0], "rot_y": -25.0, "radius": 2.5},
+        {"pos": [-8.0, 5.5, -20.0], "rot_y": 25.0, "radius": 2.5},
+        {"pos": [0.0, 4.0, -14.0], "rot_y": 0.0, "radius": 2.5}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "course_checkpoints_4", "points": 100}
+      ],
+      "requires": ["flight", "arena_pad", "checkpoints"],
+      "status": "ready"
     },
     {
       "experience_id": "PAMPA-GAME-001",

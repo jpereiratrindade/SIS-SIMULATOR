@@ -81,6 +81,7 @@ var _seen_command_id := ""
 var _applied_command_id := ""
 var _deferred_academy_state: Dictionary = {}
 var current_world_id := "LEGACY"
+var current_experience_id := ""
 var academy_session_state := "idle"
 var copilot_callout := ""
 var copilot_callout_timer := 0.0
@@ -164,19 +165,44 @@ func _smoke_test() -> void:
 		"operation_mode": "game",
 		"operation_mode_label": "GAME",
 		"scenario": "INSPECAO_FOTO",
+		"experience_id": "LEGACY-GAME-001",
 		"mission_title": "Circuito 3D",
 		"mission_goal": "Teste Game",
 		"game_time_limit_s": 120,
 	}, true)
-	if not game.active:
+	if not game.active or game.checkpoints.size() != 5:
 		push_error("FLIGHT_GAME_MODE_ACTIVE_FAILED")
 		get_tree().quit(6)
 		return
-	var cp_ev := game.step(0.1, Vector3(0.0, 5.0, -12.0), true)
-	if game.next_cp != 1 or game.score != 150 or str(cp_ev.get("event", "")) != "CHECKPOINT":
+	# G01: First frame establishes _prev_pos without scoring; lateral, hover, and out-of-order passes fail; plane crossing scores once
+	game.step(0.05, Vector3(4.5, 5.0, -9.0), true)
+	var lat_ev := game.step(0.05, Vector3(4.5, 5.0, -15.0), true)
+	game.reset_run()
+	game.step(0.05, Vector3(0.0, 5.0, -10.5), true)
+	var hov_ev := game.step(0.05, Vector3(0.0, 5.0, -11.5), true)
+	game.reset_run()
+	game.step(0.05, Vector3(-7.0, 7.5, -21.0), true)
+	var ooo_ev := game.step(0.05, Vector3(-7.0, 7.5, -27.0), true)
+	game.reset_run()
+	game.step(0.05, Vector3(0.0, 5.0, -9.0), true)
+	var cp_ev := game.step(0.05, Vector3(0.0, 5.0, -15.0), true)
+	var back_ev := game.step(0.05, Vector3(0.0, 5.0, -9.0), true)
+	if not lat_ev.is_empty() or not hov_ev.is_empty() or not ooo_ev.is_empty() or not back_ev.is_empty() or game.next_cp != 1 or game.score != 150 or str(cp_ev.get("event", "")) != "CHECKPOINT":
 		push_error("FLIGHT_GAME_MODE_CP_FAILED")
 		get_tree().quit(7)
 		return
+	# G02: Timeout freezes score while preserving aircraft control (armed stays true)
+	armed = true
+	airborne = true
+	var to_ev := game.step(125.0, Vector3(0.0, 5.0, -9.0), true)
+	var after_to_ev := game.step(0.05, Vector3(-7.0, 7.5, -20.0), true)
+	after_to_ev = game.step(0.05, Vector3(-7.0, 7.5, -28.0), true)
+	if str(to_ev.get("event", "")) != "TIMEOUT" or not game.finished or not game.timed_out or game.score != 150 or not after_to_ev.is_empty() or not armed:
+		push_error("FLIGHT_GAME_TIMEOUT_FAILED")
+		get_tree().quit(7)
+		return
+	armed = false
+	airborne = false
 	_apply_academy_state({
 		"operation_mode": "course",
 		"operation_mode_label": "CURSO",
@@ -235,6 +261,37 @@ func _smoke_test() -> void:
 		return
 	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
+	# WORLDS-EXP00-B: 3 distinct ARENA game layouts + ARENA course + clearance validation
+	var arena_layouts: Array[String] = []
+	for spec in [
+		{"eid": "ARENA-GAME-001", "mode": "game", "dur": 120, "cps": 5, "wind": 0, "unlim": false},
+		{"eid": "ARENA-GAME-002", "mode": "game", "dur": 150, "cps": 7, "wind": 1, "unlim": false},
+		{"eid": "ARENA-GAME-003", "mode": "game", "dur": 150, "cps": 5, "wind": 2, "unlim": false},
+		{"eid": "ARENA-COURSE-001", "mode": "course", "dur": 0, "cps": 4, "wind": 0, "unlim": true},
+	]:
+		var cmd_res := _handle_academy_command({
+			"command_id": "cmd-" + str(spec["eid"]),
+			"world_id": "ARENA",
+			"experience_id": str(spec["eid"]),
+			"operation_mode": str(spec["mode"]),
+			"operation_mode_label": str(spec["mode"]).to_upper(),
+			"scenario": "LIVRE",
+			"mission_title": str(spec["eid"]),
+			"game_time_limit_s": int(spec["dur"]),
+		}, true)
+		if cmd_res != "loaded" or not game.active or game.checkpoints.size() != int(spec["cps"]) or ops.wind_level != int(spec["wind"]) or game.unlimited_time != bool(spec["unlim"]) or not game.validate_clearance(ops.obstacles):
+			push_error("FLIGHT_ARENA_PARAM_FAILED_" + str(spec["eid"]))
+			get_tree().quit(15)
+			return
+		if str(spec["mode"]) == "game":
+			arena_layouts.append(str(game.checkpoints))
+	if arena_layouts.size() != 3 or arena_layouts[0] == arena_layouts[1] or arena_layouts[0] == arena_layouts[2] or arena_layouts[1] == arena_layouts[2]:
+		push_error("FLIGHT_ARENA_DISTINCT_LAYOUTS_FAILED")
+		get_tree().quit(16)
+		return
+	_apply_academy_state({"operation_mode": "local", "operation_mode_label": "LOCAL", "scenario": "LIVRE", "experience_id": ""}, true)
+	_apply_world("LEGACY")
+	_apply_scenario("LIVRE")
 	for i in range(4):
 		view = i
 		await get_tree().physics_frame
@@ -249,6 +306,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_COPILOT_READY")
 	print("FLIGHT_AUDIO_READY")
 	print("FLIGHT_WORLDS_EXP00_A_READY")
+	print("FLIGHT_WORLDS_EXP00_B_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -730,11 +788,22 @@ func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void
 	academy_mission_title = str(st.get("mission_title", ""))
 	academy_course = str(st.get("course_title", ""))
 	academy_student = str(st.get("student_alias", ""))
-	game.set_active(academy_mode == "game", float(st.get("game_time_limit_s", 120.0)))
+	current_experience_id = str(st.get("experience_id", ""))
+	var limit_s: float = float(st.get("game_time_limit_s", 120.0))
+	game.configure_for_experience(current_experience_id, academy_mode, limit_s)
 	if trigger_scenario:
 		var scen: String = str(st.get("scenario", ""))
 		if scen in OpsSystems.SCENARIO_ORDER:
 			_apply_scenario(scen)
+			var exp_def: Dictionary = game.get_experience_def(current_experience_id)
+			if exp_def.has("environment") and exp_def["environment"] is Dictionary:
+				var env_cfg: Dictionary = exp_def["environment"]
+				if env_cfg.has("wind_level"):
+					ops.wind_level = clampi(int(env_cfg.get("wind_level", 0)), 0, OpsSystems.WIND_SPEEDS.size() - 1)
+				if env_cfg.has("gnss_enabled"):
+					ops.gnss_enabled = bool(env_cfg.get("gnss_enabled", true))
+			if game.active:
+				game.reset_run()
 			var goal_txt: String = str(st.get("mission_goal", ""))
 			if not goal_txt.is_empty():
 				ops.mission_goal = goal_txt
@@ -1013,7 +1082,7 @@ func _physics_process(dt: float) -> void:
 			_toast("CHECKPOINT %d/%d (+150 PTS) • %s" % [int(gev.get("cp", 0)), int(gev.get("total", 5)), suffix])
 		elif g_event == "TIMEOUT":
 			sfx.play_event("medal")
-			_toast("TEMPO ESGOTADO! MEDALHA %s • %d PTS" % [game.medal, game.score])
+			_toast("TEMPO ESGOTADO • PONTUAÇÃO ENCERRADA • POUSE EM SEGURANÇA (MEDALHA %s • %d PTS)" % [game.medal, game.score])
 
 	last_input = raw_sticks if armed else Vector4.ZERO
 	var a := Vector4(_dead(last_input.x), _dead(last_input.y), _dead(last_input.z), _dead(last_input.w))
@@ -1170,6 +1239,7 @@ func _physics_process(dt: float) -> void:
 		"academy_course": academy_course,
 		"academy_student": academy_student,
 		"world_id": current_world_id,
+		"experience_id": current_experience_id,
 		"session_state": academy_session_state,
 		"deferred_pending": not _deferred_academy_state.is_empty(),
 		"game": g_snap,
@@ -1212,6 +1282,8 @@ func _physics_process(dt: float) -> void:
 		"scenario": ops.scenario,
 		"rth_phase": rth_phase,
 		"debrief": ops.debrief_text,
+		"world_id": current_world_id,
+		"experience_id": current_experience_id,
 		"game": g_snap,
 	})
 	hud.update_display(snap)

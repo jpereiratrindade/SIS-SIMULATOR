@@ -114,3 +114,60 @@ class WorldsCatalogAndContractTest(unittest.TestCase):
         st3 = self._get_json("/api/flight-state")
         self.assertEqual(st3["command_id"], st2["command_id"])
         self.assertEqual(st3["world_id"], "ARENA")
+
+    def test_arena_parameterized_experiences_and_validation(self):
+        cat = worlds.load_catalog()
+        arena = cat["worlds_by_id"]["ARENA"]
+        self.assertEqual(arena["status"], "ready")
+        self.assertIn("checkpoints", arena["capabilities"])
+
+        expected_counts = {
+            "LEGACY-GAME-001": 5,
+            "ARENA-GAME-001": 5,
+            "ARENA-GAME-002": 7,
+            "ARENA-GAME-003": 5,
+            "ARENA-COURSE-001": 4,
+        }
+        for eid, count in expected_counts.items():
+            exp = cat["experiences_by_id"][eid]
+            self.assertTrue(exp["playable"], eid)
+            self.assertEqual(len(exp["checkpoints"]), count, eid)
+
+        self.assertEqual(cat["experiences_by_id"]["ARENA-GAME-003"]["environment"]["wind_level"], 2)
+        self.assertEqual(cat["experiences_by_id"]["ARENA-COURSE-001"]["duration_s"], 0)
+
+        # Distinct checkpoint geometries across the 3 ARENA game circuits
+        layouts = [
+            tuple((tuple(cp["pos"]), cp["rot_y"], cp["radius"]) for cp in cat["experiences_by_id"][eid]["checkpoints"])
+            for eid in ("ARENA-GAME-001", "ARENA-GAME-002", "ARENA-GAME-003")
+        ]
+        self.assertEqual(len(set(layouts)), 3)
+
+        # Reject out-of-bounds checkpoint, invalid radius, and invalid wind_level
+        base_w = {"schema_version": "1.0", "worlds": [dict(arena)]}
+        good_exp = dict(cat["experiences_by_id"]["ARENA-GAME-001"])
+        bad_oob = dict(good_exp, checkpoints=[{"pos": [95.0, 5.0, -10.0], "rot_y": 0.0, "radius": 2.4}])
+        bad_rad = dict(good_exp, checkpoints=[{"pos": [0.0, 5.0, -10.0], "rot_y": 0.0, "radius": 0.6}])
+        bad_wind = dict(good_exp, environment={"wind_level": 9, "gnss_enabled": True})
+        for invalid_exp in (bad_oob, bad_rad, bad_wind):
+            with self.assertRaises(ValueError):
+                worlds.validate_catalog(base_w, {"schema_version": "1.0", "experiences": [invalid_exp]})
+
+        # Launch parameterized ARENA experiences via HTTP and verify /game rendering
+        for eid, exp_mode, exp_dur in [
+            ("ARENA-GAME-001", "game", 120),
+            ("ARENA-GAME-002", "game", 150),
+            ("ARENA-GAME-003", "game", 150),
+            ("ARENA-COURSE-001", "course", 0),
+        ]:
+            self._post("launch_experience", experience_id=eid, mode=exp_mode, next="/game")
+            st = self._get_json("/api/flight-state")
+            self.assertEqual(st["world_id"], "ARENA")
+            self.assertEqual(st["experience_id"], eid)
+            self.assertEqual(st["operation_mode"], exp_mode)
+            self.assertEqual(st["game_time_limit_s"], exp_dur)
+
+        with self.opener.open(self.base + "/game", timeout=3) as r:
+            game_html = r.read().decode("utf-8")
+        for eid in ("ARENA-GAME-001", "ARENA-GAME-002", "ARENA-GAME-003"):
+            self.assertIn(eid, game_html)

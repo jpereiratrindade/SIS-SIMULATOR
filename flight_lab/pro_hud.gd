@@ -280,17 +280,24 @@ func _draw() -> void:
 	var game_active := bool(g_hud.get("active", false))
 	if game_active:
 		var g_fin := bool(g_hud.get("finished", false))
+		var g_timeout := bool(g_hud.get("timed_out", false))
+		var g_unlim := bool(g_hud.get("unlimited_time", false))
 		var g_col := AMBER if g_fin else GREEN
 		var g_text := ""
-		if g_fin:
+		if g_timeout:
+			g_text = "TEMPO ESGOTADO  •  %d PTS (%s)  •  POUSE EM SEGURANÇA" % [int(g_hud.get("score", 0)), str(g_hud.get("medal", "CONCLUÍDO"))]
+		elif g_fin:
 			g_text = "GAME FINALIZADO  •  MEDALHA %s  •  %d PTS (R p/ jogar novamente)" % [str(g_hud.get("medal", "CONCLUÍDO")), int(g_hud.get("score", 0))]
 		else:
 			var n_cp := int(g_hud.get("next_cp", 0))
 			var tot_cp := int(g_hud.get("total_cp", 5))
 			var cp_label := "VOLTE AO HOME PAD!" if n_cp >= tot_cp else "CP %d/%d (%.0fm)" % [n_cp, tot_cp, float(g_hud.get("next_cp_dist", 0.0))]
-			g_text = "GAME  •  SCORE %d  •  %s  •  %s" % [int(g_hud.get("score", 0)), cp_label, _format_rec(float(g_hud.get("time_left_s", 120.0)))]
-		_panel(Rect2(w / 2 - 225, 140, 450, 32), g_col)
-		_text(Vector2(w / 2 - 210, 161), g_text, 12, g_col, 420)
+			if g_unlim:
+				g_text = "CIRCUITO CURSO  •  %s  •  SEM LIMITE (%s)" % [cp_label, _format_rec(float(g_hud.get("elapsed_s", 0.0)))]
+			else:
+				g_text = "GAME  •  SCORE %d  •  %s  •  %s" % [int(g_hud.get("score", 0)), cp_label, _format_rec(float(g_hud.get("time_left_s", 120.0)))]
+		_panel(Rect2(w / 2 - 245, 140, 490, 32), g_col)
+		_text(Vector2(w / 2 - 230, 161), g_text, 12, g_col, 460)
 
 	var alert_y := 178.0 if game_active else 144.0
 	if not warn_msg.is_empty():

@@ -107,7 +107,7 @@ class AcademyTest(unittest.TestCase):
         status, headers, health_raw = self.get_with_headers("/health")
         self.assertEqual(status, 200)
         health = json.loads(health_raw)
-        self.assertEqual(health["version"], "WORLDS-EXP00-A")
+        self.assertEqual(health["version"], "WORLDS-EXP00-B")
         self.assertEqual(health["contract_version"], 2)
         self.assertTrue(health["flight_sync"])
         self.assertTrue(health["copilot"])
@@ -269,7 +269,7 @@ class AcademyTest(unittest.TestCase):
 
     def test_flight_state_api_and_launch_mission(self):
         initial = json.loads(self.get("/api/flight-state"))
-        self.assertEqual(initial["version"], "WORLDS-EXP00-A")
+        self.assertEqual(initial["version"], "WORLDS-EXP00-B")
         self.assertEqual(initial["contract_version"], 2)
         self.assertEqual(initial["scenario"], "LIVRE")
         self.assertEqual(initial["operation_mode"], "local")

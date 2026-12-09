@@ -90,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
                 "status": "ok",
                 "mode": "local-demo",
                 "operation_mode": fstate["operation_mode"],
-                "version": "WORLDS-EXP00-A",
+                "version": "WORLDS-EXP00-B",
                 "contract_version": fstate["contract_version"],
                 "world_id": fstate["world_id"],
                 "experience_id": fstate["experience_id"],
