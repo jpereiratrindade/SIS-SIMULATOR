@@ -357,6 +357,10 @@
 
     syncSelect(el.selectC1, rc2.c1_action);
     syncSelect(el.selectC2, rc2.c2_action);
+    const trigMode = rc2.dial_trigger_mode || "flick";
+    document.querySelectorAll("[data-dial-trigger-mode]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.dialTriggerMode === trigMode);
+    });
     const bindings = rc2.dial_bindings || {};
     for (const key of ["dial_l_neg", "dial_l_pos", "dial_r_neg", "dial_r_pos"]) {
       syncSelect(document.getElementById(`select-${key}`), bindings[key]);
@@ -708,15 +712,22 @@
       );
     }
 
+    document.querySelectorAll("[data-dial-trigger-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        postJson("/api/rc2/control", { dial_trigger_mode: btn.dataset.dialTriggerMode, save_prefs: true }, el.calSaveStatus);
+      });
+    });
+
     document.getElementById("btn-dial-preset")?.addEventListener("click", () =>
       postJson(
         "/api/rc2/control",
         {
+          dial_trigger_mode: "flick",
           dial_bindings: {
             dial_l_neg: "toggle_rth",
-            dial_l_pos: "take_photo",
+            dial_l_pos: "flight_pause",
             dial_r_neg: "toggle_record",
-            dial_r_pos: "flight_pause",
+            dial_r_pos: "take_photo",
           },
           save_prefs: true,
         },

@@ -351,11 +351,12 @@ class RC2FullFeaturesTests(unittest.TestCase):
                 features.dial_bindings,
                 {
                     "dial_l_neg": "toggle_rth",
-                    "dial_l_pos": "take_photo",
+                    "dial_l_pos": "flight_pause",
                     "dial_r_neg": "toggle_record",
-                    "dial_r_pos": "flight_pause",
+                    "dial_r_pos": "take_photo",
                 },
             )
+            self.assertEqual(features.dial_trigger_mode, "flick")
             state = bridge.BridgeState(
                 engine=engine,
                 cal=cal,
@@ -408,15 +409,68 @@ class RC2FullFeaturesTests(unittest.TestCase):
                     {"photo_interval_s": 10},
                     {"failsafe_action": "DROP"},
                     {"battery_override_pct": 150},
+                    {"dial_trigger_mode": "invalid"},
                 ):
                     bad_code, _ = self._post_json(srv.url + "/api/rc2/control", bad_payload)
                     self.assertEqual(bad_code, 400)
+
+                ok_tm, res_tm = self._post_json(
+                    srv.url + "/api/rc2/control",
+                    {"dial_trigger_mode": "immediate"},
+                )
+                self.assertEqual(ok_tm, 200)
+                self.assertEqual(res_tm["rc2"]["dial_trigger_mode"], "immediate")
             finally:
                 srv.stop()
 
         parsed = rc2_probe.build_parser().parse_args(["--sim", "--passive-seconds", "1"])
         self.assertTrue(parsed.sim)
         self.assertEqual(parsed.passive_seconds, 1.0)
+
+        live_args = rc2_probe.build_parser().parse_args(["--live-watch", "--seconds", "10", "--sim"])
+        self.assertTrue(live_args.live_watch)
+        self.assertEqual(live_args.seconds, 10.0)
+        self.assertTrue(live_args.sim)
+
+        normal_payload = bytes.fromhex("00000401000402000403000404000405000406")
+        self.assertIsNone(rc2_probe.inspect_stick_reply_anomaly(normal_payload))
+
+        status_anom = rc2_probe.inspect_stick_reply_anomaly(b"\x01" + normal_payload[1:])
+        self.assertIsNotNone(status_anom)
+        self.assertEqual(status_anom["reason"], "nonzero_status")
+
+        len_anom = rc2_probe.inspect_stick_reply_anomaly(normal_payload + b"\xff")
+        self.assertIsNotNone(len_anom)
+        self.assertEqual(len_anom["reason"], "unexpected_length")
+
+    def test_dial_flick_vs_hold_and_trigger_modes(self):
+        ctrl = rc2_features.RC2FeatureController()
+        neutral_axes = {"roll": 0.0, "pitch": 0.0, "throttle": -1.0, "yaw": 0.0}
+
+        # 1) Flick mode (default): quick flick (< 0.45s) on BTN 3 (Dial R+) shoots photo on release
+        ctrl.observe_sample(neutral_axes, [False, False, False, True], now=10.0)
+        self.assertEqual(ctrl.photo_count, 0)
+        ctrl.observe_sample(neutral_axes, [False, False, False, False], now=10.22)
+        self.assertEqual(ctrl.photo_count, 1)
+        self.assertEqual(ctrl.photo_seq, 1)
+
+        # 2) Long hold (>= 0.45s) while zooming must NOT trigger accidental photo
+        ctrl.observe_sample(neutral_axes, [False, False, False, True], now=20.0)
+        ctrl.observe_sample(neutral_axes, [False, False, False, False], now=20.60)
+        self.assertEqual(ctrl.photo_count, 1)
+
+        # 3) Immediate mode fires right on press
+        ctrl.apply_control({"dial_trigger_mode": "immediate"})
+        ctrl.observe_sample(neutral_axes, [False, False, False, True], now=30.0)
+        self.assertEqual(ctrl.photo_count, 2)
+        ctrl.observe_sample(neutral_axes, [False, False, False, False], now=30.1)
+        self.assertEqual(ctrl.photo_count, 2)
+
+        # 4) Off mode ignores dial extremes completely
+        ctrl.apply_control({"dial_trigger_mode": "off"})
+        ctrl.observe_sample(neutral_axes, [False, False, False, True], now=40.0)
+        ctrl.observe_sample(neutral_axes, [False, False, False, False], now=40.1)
+        self.assertEqual(ctrl.photo_count, 2)
 
 
 if __name__ == "__main__":

@@ -94,7 +94,12 @@ O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a brid
 - **Dials físicos**:
   - **Dial Esquerdo (`ABS_RY`)**: inclina o gimbal de `-90°` (nadir) até `+30°` (e move a câmera FPV).
   - **Dial Direito (`ABS_RZ`)**: controla o zoom da câmera (`1.0x` a `4.0x`).
-  - **Extremos dos Dials (`BTN 0..3`)**: já vêm pré-mapeados no controle físico para **Home/RTH (`Dial L -`)**, **Foto (`Dial L +`)**, **Filmagem/REC (`Dial R -`)** e **Flight Pause (`Dial R +`)** (reconfiguráveis no Monitor Web).
+  - **Extremos dos Dials (`BTN 0..3`, modo Toque Rápido / Flick)**: no DJI RC 2 (`RC331`), os botões físicos dedicados (Obturador, REC, RTH, C1/C2, C/N/S) não são transmitidos pelo firmware USB padrão (`06/01` entrega apenas os 4 sticks e os 2 dials). Por isso, os dials usam **toque rápido (`< 0,45 s` até o fim e soltar)** sem atrapalhar o gimbal nem o zoom:
+    - **Dial Direito `+` (`Dial R +`)**: **Tirar Foto**
+    - **Dial Direito `-` (`Dial R -`)**: **Iniciar / Parar Filmagem (REC)**
+    - **Dial Esquerdo `-` (`Dial L -`)**: **Home / RTH**
+    - **Dial Esquerdo `+` (`Dial L +`)**: **Flight Pause**
+    *(Segurar o dial move gimbal/zoom normalmente; no Monitor Web você pode alternar entre `Toque Rápido (Flick)`, `Imediato (±80%)` ou `Desligado`.)*
 - **Controles na tela do Flight Lab e no Monitor Web**: botões clicáveis para **Foto**, **Filmagem (REC)**, **Modo Foto / Intervalo (`2s`/`5s`)**, **Home (RTH)**, **Set Home**, **Pause**, **Modo `C/N/S`**, **Cenários**, **Vento**, **GNSS/ATTI** e **APAS**.
 - **Chave C / N / S**, **Flight Pause**, **Home (RTH com altitude configurável + Set Home Point)**, **Foco (AF)**, **Foto/Shutter (PNG + JSON em `~/Pictures/SIS-SIMULATOR/`)**, **Gravação (REC + JSON de clipe)** e **botões personalizáveis C1 / C2**: disponíveis no painel web, na tela do simulador e por atalhos de teclado no Flight Lab:
   - `1` / `2`: alternar `RC 2` / `Teclado` (em solo) · `Espaço` ou `CSC`: armar/desarmar

@@ -34,11 +34,13 @@ RC2_ACTIONS = (
 )
 DEFAULT_C1_ACTION = "gimbal_recenter_90"
 DEFAULT_C2_ACTION = "cycle_camera"
+DIAL_TRIGGER_MODES = ("flick", "immediate", "off")
+DIAL_FLICK_MAX_S = 0.45
 DEFAULT_DIAL_BINDINGS = {
     "dial_l_neg": "toggle_rth",
-    "dial_l_pos": "take_photo",
+    "dial_l_pos": "flight_pause",
     "dial_r_neg": "toggle_record",
-    "dial_r_pos": "flight_pause",
+    "dial_r_pos": "take_photo",
 }
 PHYSICAL_CONTROLS = (
     "flight_mode",
@@ -310,8 +312,10 @@ class RC2FeatureController:
         self.signal_loss_seq = 0
         self.battery_override_pct = None
         self.battery_seq = 0
+        self.dial_trigger_mode = "flick"
         self.dial_bindings = dict(DEFAULT_DIAL_BINDINGS)
         self._prev_dial_buttons = [False, False, False, False]
+        self._dial_pressed_at = [None, None, None, None]
 
         self.physical_buttons = {
             "flight_mode": None,
@@ -351,6 +355,8 @@ class RC2FeatureController:
             self.c2_action = data["c2_action"]
         if data.get("failsafe_action") in FAILSAFE_ACTIONS:
             self.failsafe_action = data["failsafe_action"]
+        if data.get("dial_trigger_mode") in DIAL_TRIGGER_MODES:
+            self.dial_trigger_mode = data["dial_trigger_mode"]
         raw_bindings = data.get("dial_bindings")
         if isinstance(raw_bindings, dict):
             for k in DIAL_BINDING_KEYS:
@@ -367,6 +373,7 @@ class RC2FeatureController:
             "c1_action": self.c1_action,
             "c2_action": self.c2_action,
             "failsafe_action": self.failsafe_action,
+            "dial_trigger_mode": self.dial_trigger_mode,
             "dial_bindings": dict(self.dial_bindings),
         }
         target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -425,6 +432,7 @@ class RC2FeatureController:
             "rth_altitude_m",
             "c1_action",
             "c2_action",
+            "dial_trigger_mode",
             "dial_bindings",
             "focus_locked",
             "camera_mode",
@@ -478,6 +486,13 @@ class RC2FeatureController:
             if act not in RC2_ACTIONS:
                 raise ValueError(f"Invalid c2_action {act!r}")
             self.c2_action = act
+
+        if "dial_trigger_mode" in payload:
+            dtm = payload["dial_trigger_mode"]
+            if dtm not in DIAL_TRIGGER_MODES:
+                raise ValueError(f"Invalid dial_trigger_mode {dtm!r}; expected one of {DIAL_TRIGGER_MODES}")
+            self.dial_trigger_mode = dtm
+            self._dial_pressed_at = [None, None, None, None]
 
         if "dial_bindings" in payload:
             bindings = payload["dial_bindings"]
@@ -631,13 +646,27 @@ class RC2FeatureController:
         while len(pressed) < 4:
             pressed.append(False)
 
+        mode = self.dial_trigger_mode
+        if mode == "off":
+            self._prev_dial_buttons = [bool(p) for p in pressed]
+            self._dial_pressed_at = [None, None, None, None]
+            return
+
         for idx, key in enumerate(DIAL_BINDING_KEYS):
             cur = bool(pressed[idx])
             prev = self._prev_dial_buttons[idx]
-            if cur and not prev:
-                act = self.dial_bindings.get(key, "none")
-                if act != "none":
+            act = self.dial_bindings.get(key, "none")
+            if mode == "immediate":
+                if cur and not prev and act != "none":
                     self._trigger_action(act, now=ts)
+            else:  # flick: fire on release if held < DIAL_FLICK_MAX_S
+                if cur and not prev:
+                    self._dial_pressed_at[idx] = ts
+                elif not cur and prev:
+                    started = self._dial_pressed_at[idx]
+                    self._dial_pressed_at[idx] = None
+                    if started is not None and 0.0 <= (ts - started) < DIAL_FLICK_MAX_S and act != "none":
+                        self._trigger_action(act, now=ts)
             self._prev_dial_buttons[idx] = cur
 
     def observe_duml_packet(self, pkt, now=None):
@@ -678,6 +707,7 @@ class RC2FeatureController:
         self.csc_progress = 0.0
         self.focus_locked = False
         self._prev_dial_buttons = [False, False, False, False]
+        self._dial_pressed_at = [None, None, None, None]
 
     def snapshot(self, now=None):
         ts = time.monotonic() if now is None else float(now)
@@ -731,6 +761,7 @@ class RC2FeatureController:
             "signal_loss_seq": self.signal_loss_seq,
             "battery_override_pct": self.battery_override_pct,
             "battery_seq": self.battery_seq,
+            "dial_trigger_mode": self.dial_trigger_mode,
             "dial_bindings": dict(self.dial_bindings),
             "physical_buttons": dict(self.physical_buttons),
         }

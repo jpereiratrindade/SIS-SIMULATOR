@@ -13,6 +13,7 @@ from gui import rc2_compat, rc2_features
 
 _CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "rc2-joystick"
 DEFAULT_PROBE_REPORT_PATH = _CONFIG_DIR / "probe_report.json"
+_IDLE_HEARTBEATS = {"00/81", "00/82", "09/43"}
 
 PROBE_PROMPTS = [
     ("flight_mode_C", "Coloque a chave de modo de voo em C (CINE)"),
@@ -148,6 +149,107 @@ def generate_button_map(control_findings):
     return {"version": 1, "rules": rules}
 
 
+def inspect_stick_reply_anomaly(payload):
+    """Return anomaly metadata if a 06/01 reply differs from the expected 19-byte status=0 frame."""
+    data = bytes(payload)
+    if len(data) != 19:
+        return {
+            "reason": "unexpected_length",
+            "length": len(data),
+            "status": data[0] if data else None,
+            "hex": data.hex(" "),
+        }
+    if data[0] != 0:
+        return {
+            "reason": "nonzero_status",
+            "length": len(data),
+            "status": data[0],
+            "hex": data.hex(" "),
+        }
+    return None
+
+
+def run_live_watch(engine, rc, seconds, sim=False):
+    """Watch EP 0x81 in real time while polling 06/01, printing any non-heartbeat packets or anomalies."""
+    duration = max(1.0, float(seconds))
+    rate = 50.0
+    period = 1.0 / rate
+    start_skipped = rc.parser.skipped
+
+    if sim:
+        print("Enviando modo simulador (06/24 01)...", flush=True)
+        rc.send(engine.rc2link.SIM_MODE_ON)
+        time.sleep(0.2)
+
+    print(
+        f"Monitorando pacotes ao vivo por {duration:.1f} s...\n"
+        "Pressione agora no controle: FOTO (Obturador), FILMAGEM (REC), HOME/RTH, C1/C2 e chave C/N/S!",
+        flush=True,
+    )
+
+    seen_commands = {}
+    anomalies = []
+    non_heartbeat_events = []
+    stick_replies = 0
+    t0 = time.monotonic()
+    deadline = t0 + duration
+
+    while time.monotonic() < deadline:
+        loop_start = time.monotonic()
+        rc.send(engine.rc2link.STICK_REQUEST)
+        for p in rc.packets(timeout_ms=20):
+            elapsed = round(time.monotonic() - t0, 3)
+            if engine.rc2link.is_stick_reply(p):
+                stick_replies += 1
+                anom = inspect_stick_reply_anomaly(p.payload)
+                if anom is not None:
+                    anom["t_s"] = elapsed
+                    anomalies.append(anom)
+                    print(
+                        f"[{elapsed:6.2f}s] ANOMALIA 06/01: {anom['reason']} len={anom['length']} "
+                        f"status={anom['status']} payload={anom['hex']}",
+                        flush=True,
+                    )
+                continue
+
+            cmd_key = f"{p.cmd_set:02x}/{p.cmd_id:02x}"
+            seen_commands[cmd_key] = seen_commands.get(cmd_key, 0) + 1
+            if cmd_key not in _IDLE_HEARTBEATS:
+                entry = {
+                    "t_s": elapsed,
+                    "cmd": cmd_key,
+                    "sender": f"{p.sender:02x}",
+                    "receiver": f"{p.receiver:02x}",
+                    "type": f"{p.cmd_type:02x}",
+                    "len": len(p.payload),
+                    "payload": bytes(p.payload).hex(" "),
+                }
+                non_heartbeat_events.append(entry)
+                print(
+                    f"[{elapsed:6.2f}s] NOVO PACOTE {entry['sender']}->{entry['receiver']} "
+                    f"cmd={cmd_key} payload={entry['payload']}",
+                    flush=True,
+                )
+
+        time.sleep(max(0.0, period - (time.monotonic() - loop_start)))
+
+    skipped_bytes = rc.parser.skipped - start_skipped
+    print(
+        f"\nFim do live-watch: {stick_replies} respostas 06/01, "
+        f"{len(non_heartbeat_events)} pacotes novos fora de {_IDLE_HEARTBEATS}, "
+        f"{len(anomalies)} anomalias 06/01, {skipped_bytes} bytes não-DUML ignorados.",
+        flush=True,
+    )
+    return {
+        "duration_s": duration,
+        "stick_replies": stick_replies,
+        "seen_commands": seen_commands,
+        "non_heartbeat_events": non_heartbeat_events[:100],
+        "stick_anomalies": anomalies[:50],
+        "skipped_non_duml_bytes": skipped_bytes,
+    }
+
+
 def _collect_window(engine, rc, seconds, rate=50.0):
     """Poll only allowlisted 06/01 requests while collecting all DUML packets received."""
     captured = []
@@ -201,30 +303,38 @@ def run_probe(engine, args):
         sys.exit(str(exc))
 
     try:
-        if getattr(args, "sim", False):
-            print("Enviando modo simulador (06/24 01)...", flush=True)
-            rc.send(engine.rc2link.SIM_MODE_ON)
-            time.sleep(0.2)
-
-        print("Capturando linha de base (2.0 s) sem tocar nos botões...", flush=True)
-        baseline = _collect_window(engine, rc, 2.0)
-
-        if args.passive_seconds > 0:
-            print(f"Escuta passiva por {args.passive_seconds:.1f} s...", flush=True)
-            active = _collect_window(engine, rc, args.passive_seconds)
-            report["findings"]["passive"] = analyze_packet_deltas(baseline, active)
+        if getattr(args, "live_watch", False):
+            report["findings"]["live_watch"] = run_live_watch(
+                engine,
+                rc,
+                seconds=getattr(args, "seconds", 15.0),
+                sim=bool(getattr(args, "sim", False)),
+            )
         else:
-            for ctrl, prompt in PROBE_PROMPTS:
-                ans = input(f"\n[{ctrl}] {prompt}. Pressione Enter para capturar 2.0s (ou 's' para pular): ").strip().lower()
-                if ans == "s":
-                    continue
-                active = _collect_window(engine, rc, 2.0)
-                delta = analyze_packet_deltas(baseline, active)
-                report["findings"][ctrl] = delta
-                print(
-                    f"  novos cmds={len(delta['new_commands'])}, bytes alterados={len(delta['changed_bytes'])}",
-                    flush=True,
-                )
+            if getattr(args, "sim", False):
+                print("Enviando modo simulador (06/24 01)...", flush=True)
+                rc.send(engine.rc2link.SIM_MODE_ON)
+                time.sleep(0.2)
+
+            print("Capturando linha de base (2.0 s) sem tocar nos botões...", flush=True)
+            baseline = _collect_window(engine, rc, 2.0)
+
+            if args.passive_seconds > 0:
+                print(f"Escuta passiva por {args.passive_seconds:.1f} s...", flush=True)
+                active = _collect_window(engine, rc, args.passive_seconds)
+                report["findings"]["passive"] = analyze_packet_deltas(baseline, active)
+            else:
+                for ctrl, prompt in PROBE_PROMPTS:
+                    ans = input(f"\n[{ctrl}] {prompt}. Pressione Enter para capturar 2.0s (ou 's' para pular): ").strip().lower()
+                    if ans == "s":
+                        continue
+                    active = _collect_window(engine, rc, 2.0)
+                    delta = analyze_packet_deltas(baseline, active)
+                    report["findings"][ctrl] = delta
+                    print(
+                        f"  novos cmds={len(delta['new_commands'])}, bytes alterados={len(delta['changed_bytes'])}",
+                        flush=True,
+                    )
     finally:
         rc.close()
 
@@ -256,6 +366,17 @@ def build_parser():
         type=Path,
         default=None,
         help=f"caminho do repositório dji-rc2-linux-joystick (padrão {rc2_compat.DEFAULT_ENGINE_ROOT})",
+    )
+    ap.add_argument(
+        "--live-watch",
+        action="store_true",
+        help="monitora em tempo real qualquer pacote fora dos heartbeats ou anomalias em 06/01 enquanto você aperta os botões",
+    )
+    ap.add_argument(
+        "--seconds",
+        type=float,
+        default=15.0,
+        help="duração do --live-watch em segundos (padrão 15)",
     )
     ap.add_argument(
         "--passive-seconds",

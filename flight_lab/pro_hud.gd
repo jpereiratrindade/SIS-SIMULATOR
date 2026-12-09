@@ -255,7 +255,9 @@ func _draw() -> void:
 	_text(Vector2(w / 2 - 254, h - 81), message, 13, GREEN if armed and not rth_active and not flight_pause else AMBER, 508)
 
 	if details:
-		_panel(Rect2(w - 260, 96, 244, 304))
+		var trig_mode := str(data.get("dial_trigger_mode", "flick"))
+		var box_h := 338.0 if trig_mode != "off" else 304.0
+		_panel(Rect2(w - 260, 96, 244, box_h))
 		_text(Vector2(w - 244, 120), "ENTRADA RC 2  /  " + str(data.get("stick_mode", "mode2")).to_upper(), 12, CYAN)
 		var a: Vector4 = data.get("raw_axes", Vector4.ZERO) if live else Vector4.ZERO
 		_stick(Vector2(w - 193, 174), Vector2(a.w, a.z), "YAW / VERT", live)
@@ -271,6 +273,10 @@ func _draw() -> void:
 		_text(Vector2(w - 244, 338), "Pacote: %s" % str(data.get("packet", -1)), 12, MUTED)
 		_text(Vector2(w - 244, 358), "Idade local: %s" % str(data.get("age", "—")), 12, MUTED)
 		_text(Vector2(w - 244, 378), "FPS: %s" % str(data.get("fps", 0)), 11, MUTED)
+		if trig_mode != "off":
+			var prefix := "FLICK" if trig_mode == "flick" else "BTN"
+			_text(Vector2(w - 244, 402), "%s R+: Foto • R-: REC" % prefix, 11, CYAN, 212)
+			_text(Vector2(w - 244, 418), "%s L-: Home • L+: Pause" % prefix, 11, CYAN, 212)
 
 	_panel(Rect2(16, h - 56, w - 32, 40))
 	_text(

@@ -55,6 +55,9 @@ var status_toast_timer := 0.0
 var c1_action := "gimbal_recenter_90"
 var c2_action := "cycle_camera"
 var stick_mode := "mode2"
+var dial_trigger_mode := "flick"
+var _dial_l_extreme_t := 0.0
+var _dial_r_extreme_t := 0.0
 var csc_progress := 0.0
 var _seen_seqs: Dictionary = {}
 var _seqs_initialized := false
@@ -416,6 +419,7 @@ func _sync_bridge_rc2() -> void:
 	c1_action = str(rc2.get("c1_action", c1_action))
 	c2_action = str(rc2.get("c2_action", c2_action))
 	stick_mode = str(rc2.get("stick_mode", stick_mode))
+	dial_trigger_mode = str(rc2.get("dial_trigger_mode", dial_trigger_mode))
 	focus_locked = bool(rc2.get("focus_locked", focus_locked))
 	csc_progress = float(rc2.get("csc_progress", 0.0))
 
@@ -717,6 +721,22 @@ func _physics_process(dt: float) -> void:
 
 	var dial_l: float = float(rc.dials.x) if (source == "RC2" and rc.fresh()) else 0.0
 	var dial_r: float = float(rc.dials.y) if (source == "RC2" and rc.fresh()) else 0.0
+	if dial_trigger_mode == "flick":
+		if absf(dial_l) >= 0.78:
+			_dial_l_extreme_t += dt
+			if _dial_l_extreme_t < 0.20:
+				dial_l = 0.0
+		else:
+			_dial_l_extreme_t = 0.0
+		if absf(dial_r) >= 0.78:
+			_dial_r_extreme_t += dt
+			if _dial_r_extreme_t < 0.20:
+				dial_r = 0.0
+		else:
+			_dial_r_extreme_t = 0.0
+	else:
+		_dial_l_extreme_t = 0.0
+		_dial_r_extreme_t = 0.0
 	var key_gimbal := float(Input.is_physical_key_pressed(KEY_BRACKETRIGHT)) - float(Input.is_physical_key_pressed(KEY_BRACKETLEFT))
 	var key_zoom := float(Input.is_physical_key_pressed(KEY_EQUAL)) - float(Input.is_physical_key_pressed(KEY_MINUS))
 	var gimbal_rate: float = (dial_l if absf(dial_l) > 0.06 else 0.0) + key_gimbal
@@ -848,6 +868,7 @@ func _physics_process(dt: float) -> void:
 		"photo_flash": photo_flash,
 		"toast": status_toast,
 		"stick_mode": stick_mode,
+		"dial_trigger_mode": dial_trigger_mode,
 		"c1_action": c1_action,
 		"c2_action": c2_action,
 		"csc_progress": csc_progress,

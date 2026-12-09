@@ -296,11 +296,16 @@
 
         <div class="config-block">
           <div class="block-head">
-            <span class="group-label">Atalhos nos extremos dos Dials (Padrão: Home · Foto · Filmagem · Pause)</span>
+            <span class="group-label">Atalhos nos Dials (Padrão Flick: R+ Foto · R- Filmagem · L- Home · L+ Pause)</span>
             <div class="btn-row-compact">
               <button type="button" class="mini-btn" id="btn-dial-preset">Padrão Op.</button>
               <button type="button" class="mini-btn" id="btn-dial-clear">Limpar</button>
             </div>
+          </div>
+          <div class="segmented" role="group" aria-label="Modo de acionamento dos dials">
+            <button type="button" class="seg-btn" data-dial-trigger-mode="flick">Toque Rápido (Flick)</button>
+            <button type="button" class="seg-btn" data-dial-trigger-mode="immediate">Imediato (±80%)</button>
+            <button type="button" class="seg-btn" data-dial-trigger-mode="off">Desligado</button>
           </div>
           <div class="dial-bindings-grid">
             <label class="select-field">
