@@ -101,6 +101,7 @@ func update_state(snap: Dictionary) -> void:
 	_style_btn(b_pause, Color("4b3511") if pause else Color("142430"), Color("ffc777") if pause else Color("3b5769"), Color("ffffff"))
 
 	_buttons["mode"].text = "MODO: " + mode_str.substr(0, 4)
+	_buttons["scenario"].text = "DESAFIO: " + str(snap.get("scenario", "LIVRE")).substr(0, 4)
 	_buttons["wind"].text = "VENTO: " + wind_lbl.substr(0, 4)
 
 	var b_gnss: Button = _buttons["gnss"]

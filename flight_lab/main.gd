@@ -4,6 +4,7 @@ const VisualWorld = preload("res://visual_world.gd")
 const ProHUD = preload("res://pro_hud.gd")
 const OpsSystems = preload("res://ops_systems.gd")
 const TouchControls = preload("res://touch_controls.gd")
+const AcademySync = preload("res://academy_sync.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -20,6 +21,7 @@ var hud := ProHUD.new()
 var touch_ui := TouchControls.new()
 var visuals := VisualWorld.new()
 var ops: OpsSystems = OpsSystems.new()
+var academy: AcademySync = AcademySync.new()
 
 var last_view := -1
 var orbit_angle := 0.0
@@ -62,8 +64,17 @@ var csc_progress := 0.0
 var _seen_seqs: Dictionary = {}
 var _seqs_initialized := false
 
+var academy_online := false
+var academy_mode := ""
+var academy_mode_label := ""
+var academy_mission_title := ""
+var academy_course := ""
+var academy_student := ""
+var _last_academy_seq := -1
+
 func _ready() -> void:
 	add_child(rc)
+	add_child(academy)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -127,6 +138,19 @@ func _smoke_test() -> void:
 	_execute_action("toggle_record", true)
 	_execute_action("toggle_record", true)
 	_apply_scenario("INSPECAO_FOTO")
+	_apply_academy_state({
+		"operation_mode": "demo",
+		"operation_mode_label": "DEMONSTRAÇÃO",
+		"scenario": "VENTO_RTH",
+		"mission_title": "Vento forte e RTH",
+		"mission_goal": "Teste Academy",
+		"course_title": "Operação de drones",
+		"student_alias": "Piloto Demo 01",
+	}, true)
+	if academy_mode != "demo" or ops.scenario != "VENTO_RTH":
+		push_error("FLIGHT_ACADEMY_SYNC_FAILED")
+		get_tree().quit(5)
+		return
 	_apply_scenario("LIVRE")
 	for i in range(4):
 		view = i
@@ -137,6 +161,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_EXP00_B_READY cameras=4 rotors=", visuals.rotors.size())
 	print("FLIGHT_RC2_FULL_READY")
 	print("FLIGHT_OPS_CHALLENGES_READY")
+	print("FLIGHT_ACADEMY_SYNC_READY")
 	get_tree().quit(0)
 
 func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
@@ -558,6 +583,31 @@ func _sync_bridge_rc2() -> void:
 			ops.set_battery(float(rc2.get("battery_override_pct", 100.0)))
 			_toast("BATERIA AJUSTADA: %.0f%%" % ops.battery_pct)
 
+func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void:
+	academy_mode = str(st.get("operation_mode", ""))
+	academy_mode_label = str(st.get("operation_mode_label", "LOCAL"))
+	academy_mission_title = str(st.get("mission_title", ""))
+	academy_course = str(st.get("course_title", ""))
+	academy_student = str(st.get("student_alias", ""))
+	if trigger_scenario:
+		var scen: String = str(st.get("scenario", ""))
+		if scen in OpsSystems.SCENARIO_ORDER:
+			_apply_scenario(scen)
+			var goal_txt: String = str(st.get("mission_goal", ""))
+			if not goal_txt.is_empty():
+				ops.mission_goal = goal_txt
+			_toast("ACADEMY [%s] • %s" % [academy_mode_label, academy_mission_title])
+
+func _sync_academy() -> void:
+	academy_online = academy.online
+	if not academy_online or academy.state.is_empty():
+		return
+	if academy.command_seq != _last_academy_seq:
+		var first_sync := (_last_academy_seq == -1)
+		_last_academy_seq = academy.command_seq
+		var should_apply := (not first_sync) or (str(academy.state.get("operation_mode", "")) == "demo") or (academy.command_seq > 0) or (str(academy.state.get("scenario", "LIVRE")) != "LIVRE")
+		_apply_academy_state(academy.state, should_apply)
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
@@ -652,6 +702,7 @@ func _compute_rth_target(dt: float) -> Vector3:
 
 func _physics_process(dt: float) -> void:
 	_sync_bridge_rc2()
+	_sync_academy()
 
 	if status_toast_timer > 0.0:
 		status_toast_timer = maxf(0.0, status_toast_timer - dt)
@@ -893,6 +944,12 @@ func _physics_process(dt: float) -> void:
 		"mission_goal": ops.mission_goal,
 		"debrief": ops.debrief_text,
 		"collisions": ops.collisions,
+		"academy_online": academy_online,
+		"academy_mode": academy_mode,
+		"academy_mode_label": academy_mode_label,
+		"academy_mission_title": academy_mission_title,
+		"academy_course": academy_course,
+		"academy_student": academy_student,
 	}
 	hud.update_display(snap)
 	touch_ui.update_state(snap)

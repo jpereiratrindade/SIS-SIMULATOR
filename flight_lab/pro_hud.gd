@@ -129,9 +129,17 @@ func _draw() -> void:
 
 	var link_color := GREEN if live else (AMBER if valid else RED)
 	var link := "RC 2 LIVE" if live else ("RC 2 STALE" if valid else "RC 2 INDISPONÍVEL")
+	var ac_online := bool(data.get("academy_online", false))
+	var ac_mode := str(data.get("academy_mode", ""))
+	var ac_label := str(data.get("academy_mode_label", "LOCAL"))
+	var scen_str := str(data.get("scenario", "LIVRE"))
 	_panel(Rect2(16, 16, w - 32, 66))
 	_text(Vector2(32, 42), "SIS / SIMULATOR", 21)
-	_text(Vector2(32, 64), "FLIGHT LAB  •  %s" % str(data.get("scenario", "LIVRE")), 11, CYAN)
+	if ac_online:
+		var ac_col := AMBER if ac_mode == "demo" else GREEN
+		_text(Vector2(32, 64), "FLIGHT LAB  •  %s  •  ACADEMY: %s" % [scen_str, ac_label], 11, ac_col, 210)
+	else:
+		_text(Vector2(32, 64), "FLIGHT LAB  •  %s" % scen_str, 11, CYAN)
 	_text(Vector2(248, 42), str(data.get("scene", "")), 14, INK, maxf(80, w - 880))
 	_text(Vector2(248, 64), "%s  •  ZOOM %.1fx  •  SD %.1fGB" % [str(data.get("camera", "")), zoom_factor, float(data.get("sd_free_gb", 64.0))], 11, MUTED)
 
@@ -171,7 +179,20 @@ func _draw() -> void:
 
 	# Mission goal strip under telemetry card
 	var goal := str(data.get("mission_goal", ""))
-	if not goal.is_empty():
+	if ac_online:
+		var card_col := AMBER if ac_mode == "demo" else GREEN
+		var header_meta := "ACADEMY · MODO %s" % ac_label
+		var ac_course := str(data.get("academy_course", ""))
+		var ac_student := str(data.get("academy_student", ""))
+		if not ac_course.is_empty():
+			header_meta += " • " + ac_course
+		if not ac_student.is_empty():
+			header_meta += " (" + ac_student + ")"
+		_panel(Rect2(16, 268, 340, 66), card_col)
+		_text(Vector2(26, 285), header_meta, 11, card_col, 320)
+		_text(Vector2(26, 303), str(data.get("academy_mission_title", "")), 12, INK, 320)
+		_text(Vector2(26, 321), goal, 11, CYAN, 320)
+	elif not goal.is_empty():
 		_panel(Rect2(16, 270, 310, 36))
 		_text(Vector2(26, 293), goal, 11, CYAN, 290)
 
@@ -197,7 +218,7 @@ func _draw() -> void:
 
 	# Gimbal pitch vertical scale
 	var g_x := 36.0
-	var g_top := h * 0.48
+	var g_top := maxf(h * 0.48, 366.0) if ac_online else h * 0.48
 	var g_height := 118.0
 	_panel(Rect2(16, g_top - 22, 68, g_height + 42))
 	_text(Vector2(24, g_top - 4), "GIMB", 10, CYAN)

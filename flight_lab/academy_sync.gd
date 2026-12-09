@@ -1,0 +1,38 @@
+extends Node
+## Poll local SIS-SIMULATOR Academy portal for active mode and training mission.
+const URL := "http://127.0.0.1:8796/api/flight-state"
+
+var online: bool = false
+var command_seq: int = -1
+var state: Dictionary = {}
+
+var _http: HTTPRequest = HTTPRequest.new()
+var _timer: Timer = Timer.new()
+
+func _ready() -> void:
+	if "--smoke-test" in OS.get_cmdline_user_args():
+		return
+	add_child(_http)
+	_http.timeout = 0.3
+	_http.request_completed.connect(_received)
+	add_child(_timer)
+	_timer.wait_time = 0.4
+	_timer.timeout.connect(_poll)
+	_timer.start()
+	call_deferred("_poll")
+
+func _poll() -> void:
+	if _http.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED:
+		_http.request(URL)
+
+func _received(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		online = false
+		return
+	var data: Variant = JSON.parse_string(body.get_string_from_utf8())
+	if not data is Dictionary or str(data.get("status", "")) != "ok":
+		online = false
+		return
+	online = true
+	state = data
+	command_seq = int(data.get("command_seq", 0))
