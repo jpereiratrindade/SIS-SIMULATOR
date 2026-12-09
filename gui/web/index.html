@@ -20,6 +20,8 @@
         <span class="pill pill-status" id="pill-status">Inicializando</span>
         <span class="pill pill-mono" id="pill-hz">0.0 Hz</span>
         <span class="pill pill-mode" id="pill-throttle">Throttle: Full</span>
+        <span class="pill pill-mode" id="pill-stick-mode">Modo 2</span>
+        <span class="pill pill-csc hidden" id="pill-csc">CSC 0%</span>
         <span class="pill pill-warn hidden" id="pill-failsafe">FAILSAFE ATIVO</span>
       </div>
     </header>
@@ -35,20 +37,20 @@
     <main class="gimbals-grid">
       <section class="card gimbal-card">
         <div class="card-head">
-          <h2>Stick Esquerdo</h2>
-          <span class="axis-tag">Throttle (ABS_Z) · Yaw (ABS_RX)</span>
+          <h2 id="left-stick-title">Stick Esquerdo</h2>
+          <span class="axis-tag" id="left-stick-axes">Throttle (ABS_Z) · Yaw (ABS_RX)</span>
         </div>
         <div class="canvas-wrap">
-          <canvas id="gimbal-left" aria-label="Stick esquerdo Throttle e Yaw"></canvas>
+          <canvas id="gimbal-left" aria-label="Stick esquerdo"></canvas>
         </div>
         <div class="readouts">
           <div class="readout">
-            <span class="readout-name">THR</span>
+            <span class="readout-name" id="left-y-name">THR</span>
             <span class="readout-val" id="val-throttle-pct">-100%</span>
             <span class="readout-sub" id="val-throttle-sub">raw --- · out -32768</span>
           </div>
           <div class="readout">
-            <span class="readout-name">YAW</span>
+            <span class="readout-name" id="left-x-name">YAW</span>
             <span class="readout-val" id="val-yaw-pct">0%</span>
             <span class="readout-sub" id="val-yaw-sub">raw --- · out 0</span>
           </div>
@@ -57,20 +59,20 @@
 
       <section class="card gimbal-card">
         <div class="card-head">
-          <h2>Stick Direito</h2>
-          <span class="axis-tag">Pitch (ABS_Y) · Roll (ABS_X)</span>
+          <h2 id="right-stick-title">Stick Direito</h2>
+          <span class="axis-tag" id="right-stick-axes">Pitch (ABS_Y) · Roll (ABS_X)</span>
         </div>
         <div class="canvas-wrap">
-          <canvas id="gimbal-right" aria-label="Stick direito Pitch e Roll"></canvas>
+          <canvas id="gimbal-right" aria-label="Stick direito"></canvas>
         </div>
         <div class="readouts">
           <div class="readout">
-            <span class="readout-name">PITCH</span>
+            <span class="readout-name" id="right-y-name">PITCH</span>
             <span class="readout-val" id="val-pitch-pct">0%</span>
             <span class="readout-sub" id="val-pitch-sub">raw --- · out 0</span>
           </div>
           <div class="readout">
-            <span class="readout-name">ROLL</span>
+            <span class="readout-name" id="right-x-name">ROLL</span>
             <span class="readout-val" id="val-roll-pct">0%</span>
             <span class="readout-sub" id="val-roll-sub">raw --- · out 0</span>
           </div>
@@ -87,7 +89,7 @@
         <div class="dial-rows">
           <div class="dial-row">
             <div class="dial-meta">
-              <span class="dial-title">Dial Esquerdo <small>(ABS_RY)</small></span>
+              <span class="dial-title">Dial Esquerdo <small>(ABS_RY · Gimbal Tilt)</small></span>
               <span class="dial-num" id="val-left_dial-num">0% · raw --- · out 0</span>
             </div>
             <div class="bipolar-track">
@@ -101,7 +103,7 @@
 
           <div class="dial-row">
             <div class="dial-meta">
-              <span class="dial-title">Dial Direito <small>(ABS_RZ)</small></span>
+              <span class="dial-title">Dial Direito <small>(ABS_RZ · Zoom Câmera)</small></span>
               <span class="dial-num" id="val-right_dial-num">0% · raw --- · out 0</span>
             </div>
             <div class="bipolar-track">
@@ -140,6 +142,164 @@
             <span class="btn-idx">BTN 3</span>
             <strong class="btn-label">Dial R +</strong>
             <span class="btn-code">BTN_TOP</span>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="card rc2-controls-card">
+      <div class="card-head">
+        <h2>Painel DJI RC 2 (Controles e Funções)</h2>
+        <span class="axis-tag" id="rc2-action-feedback">Sincronizado com Flight Lab</span>
+      </div>
+
+      <div class="rc2-panel-grid">
+        <div class="rc2-group">
+          <span class="group-label">Chave de Modo de Voo (C / N / S)</span>
+          <div class="segmented" role="group" aria-label="Modo de voo">
+            <button type="button" class="seg-btn" data-flight-mode="CINE">C · CINE</button>
+            <button type="button" class="seg-btn" data-flight-mode="NORMAL">N · NORMAL</button>
+            <button type="button" class="seg-btn" data-flight-mode="SPORT">S · SPORT</button>
+          </div>
+        </div>
+
+        <div class="rc2-group">
+          <span class="group-label">Segurança e Retorno</span>
+          <div class="btn-row">
+            <button type="button" class="ctrl-btn warn" id="btn-flight-pause">Flight Pause</button>
+            <button type="button" class="ctrl-btn accent" id="btn-rth">RTH (Home)</button>
+            <label class="inline-field">
+              <span>Alt. RTH (m)</span>
+              <input type="number" id="input-rth-alt" min="5" max="120" step="1" value="20">
+            </label>
+          </div>
+        </div>
+
+        <div class="rc2-group">
+          <span class="group-label">Câmera (Foco · Obturador · Gravação)</span>
+          <div class="btn-row">
+            <button type="button" class="ctrl-btn" id="btn-focus">Foco (AF)</button>
+            <button type="button" class="ctrl-btn" id="btn-shutter">Foto (<span id="photo-count">0</span>)</button>
+            <button type="button" class="ctrl-btn rec" id="btn-record">
+              <span class="rec-dot"></span>
+              <span id="record-label">Gravar REC</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="rc2-group">
+          <span class="group-label">Ações Rápidas</span>
+          <div class="btn-row">
+            <button type="button" class="ctrl-btn" id="btn-gimbal-toggle">Gimbal 0° / -90°</button>
+            <button type="button" class="ctrl-btn" id="btn-zoom-reset">Zoom 1.0x</button>
+            <button type="button" class="ctrl-btn" id="btn-arm-toggle">Armar / Desarmar</button>
+            <button type="button" class="ctrl-btn" id="btn-reset-drone">Reset Drone</button>
+          </div>
+        </div>
+
+        <div class="rc2-group rc2-group-wide">
+          <span class="group-label">Botões Traseiros Personalizáveis (C1 / C2)</span>
+          <div class="c-bindings-grid">
+            <div class="binding-item">
+              <button type="button" class="ctrl-btn" id="btn-c1">Acionar C1</button>
+              <select id="select-c1-action" aria-label="Ação do botão C1"></select>
+            </div>
+            <div class="binding-item">
+              <button type="button" class="ctrl-btn" id="btn-c2">Acionar C2</button>
+              <select id="select-c2-action" aria-label="Ação do botão C2"></select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="rc2-two-col">
+      <article class="card rc2-config-card">
+        <div class="card-head">
+          <h2>Configuração do RC 2 (Stick Mode, Dials e Calibração)</h2>
+          <span class="axis-tag" id="cal-save-status">Ajustes ao vivo</span>
+        </div>
+
+        <div class="config-block">
+          <span class="group-label">Modo dos Sticks</span>
+          <div class="segmented" role="group" aria-label="Stick mode">
+            <button type="button" class="seg-btn" data-stick-mode="mode1">Modo 1</button>
+            <button type="button" class="seg-btn" data-stick-mode="mode2">Modo 2 (Padrão)</button>
+            <button type="button" class="seg-btn" data-stick-mode="mode3">Modo 3</button>
+          </div>
+        </div>
+
+        <div class="config-block">
+          <div class="block-head">
+            <span class="group-label">Atalhos nos extremos dos Dials (BTN 0..3)</span>
+            <div class="btn-row-compact">
+              <button type="button" class="mini-btn" id="btn-dial-preset">Preset rápido</button>
+              <button type="button" class="mini-btn" id="btn-dial-clear">Limpar</button>
+            </div>
+          </div>
+          <div class="dial-bindings-grid">
+            <label class="select-field">
+              <span>BTN 0 · Dial L -</span>
+              <select id="select-dial_l_neg"></select>
+            </label>
+            <label class="select-field">
+              <span>BTN 1 · Dial L +</span>
+              <select id="select-dial_l_pos"></select>
+            </label>
+            <label class="select-field">
+              <span>BTN 2 · Dial R -</span>
+              <select id="select-dial_r_neg"></select>
+            </label>
+            <label class="select-field">
+              <span>BTN 3 · Dial R +</span>
+              <select id="select-dial_r_pos"></select>
+            </label>
+          </div>
+        </div>
+
+        <div class="config-block">
+          <div class="block-head">
+            <span class="group-label">Calibração fina (Deadzone e Inversão)</span>
+            <div class="btn-row-compact">
+              <button type="button" class="mini-btn accent" id="btn-cal-apply">Aplicar</button>
+              <button type="button" class="mini-btn ok" id="btn-cal-save">Salvar</button>
+              <button type="button" class="mini-btn" id="btn-cal-reset">Restaurar padrão</button>
+            </div>
+          </div>
+          <div class="cal-grid" id="cal-grid"></div>
+        </div>
+      </article>
+
+      <article class="card rc2-hardware-card">
+        <div class="card-head">
+          <h2>Hardware &amp; Protocolo DUML (RC331)</h2>
+          <span class="axis-tag" id="hw-model-tag">DJI RC 2</span>
+        </div>
+
+        <div class="hw-summary">
+          <div class="hw-kv">
+            <span class="kv-key">Modelo detectado</span>
+            <strong class="kv-val" id="hw-model-name">Aguardando 00/81…</strong>
+          </div>
+          <div class="hw-kv">
+            <span class="kv-key">Mapa físico (button_map.json)</span>
+            <strong class="kv-val" id="hw-map-status">Não carregado</strong>
+          </div>
+          <div class="hw-kv">
+            <span class="kv-key">Pacotes passivos (não-06/01)</span>
+            <strong class="kv-val" id="hw-other-total">0</strong>
+          </div>
+        </div>
+
+        <div class="hw-cmds" id="hw-cmds">
+          <span class="meta-label">Aguardando tráfego DUML passivo (00/81, 00/82, 09/43)…</span>
+        </div>
+
+        <div class="probe-box">
+          <span class="group-label">Mapear botões físicos (C/N/S, Pause/RTH, C1/C2, Foto/REC)</span>
+          <div class="probe-cmd-row">
+            <code id="probe-cmd">sis-simulator --probe</code>
+            <button type="button" class="mini-btn" id="btn-copy-probe">Copiar</button>
           </div>
         </div>
       </article>

@@ -3,6 +3,11 @@ extends Node
 const URL = "http://127.0.0.1:8795/api/state"
 const TIMEOUT_MS = 350
 var axes := Vector4.ZERO # roll, pitch, vertical, yaw; all signed
+var dials := Vector2.ZERO # left_dial (gimbal), right_dial (zoom); signed
+var buttons: Array[bool] = [false, false, false, false]
+var bridge_online := false
+var rc2: Dictionary = {}
+var device_info: Dictionary = {}
 var last_packet := -1
 var last_fresh := -1
 var valid := false
@@ -24,10 +29,24 @@ func _poll() -> void:
 
 func _received(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		bridge_online = false
 		valid = false
 		return
 	var data = JSON.parse_string(body.get_string_from_utf8())
-	if not data is Dictionary or data.get("connected") != true or data.get("failsafe") != false or data.get("throttle_half") != false:
+	if not data is Dictionary:
+		bridge_online = false
+		valid = false
+		return
+
+	bridge_online = true
+	var rc2_dict = data.get("rc2")
+	if rc2_dict is Dictionary:
+		rc2 = rc2_dict
+	var info_dict = data.get("device_info")
+	if info_dict is Dictionary:
+		device_info = info_dict
+
+	if data.get("connected") != true or data.get("failsafe") != false or data.get("throttle_half") != false:
 		valid = false
 		return
 	var packet = data.get("packets")
@@ -36,7 +55,7 @@ func _received(result: int, code: int, _headers: PackedStringArray, body: Packed
 		valid = false
 		return
 	var values: Array[float] = []
-	for key in ["roll", "pitch", "throttle", "yaw"]:
+	for key in ["roll", "pitch", "throttle", "yaw", "left_dial", "right_dial"]:
 		var channel = channels.get(key)
 		if not channel is Dictionary or channel.get("raw") == null:
 			valid = false
@@ -46,10 +65,19 @@ func _received(result: int, code: int, _headers: PackedStringArray, body: Packed
 			valid = false
 			return
 		values.append(clampf(float(n), -1.0, 1.0))
+
+	var btn_list = data.get("buttons")
+	if btn_list is Array:
+		for i in range(mini(4, btn_list.size())):
+			var item = btn_list[i]
+			if item is Dictionary:
+				buttons[i] = bool(item.get("pressed", false))
+
 	if int(packet) != last_packet:
 		last_packet = int(packet)
 		last_fresh = Time.get_ticks_msec()
 		axes = Vector4(values[0], values[1], values[2], values[3])
+		dials = Vector2(values[4], values[5])
 	valid = true
 
 func fresh() -> bool:

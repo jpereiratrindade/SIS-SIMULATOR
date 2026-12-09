@@ -1,6 +1,7 @@
 extends Node3D
 ## Procedural original visuals; all environment geometry is decorative.
 var rotors: Array[Node3D] = []
+var gimbal_pivot := Node3D.new()
 
 func material(color: Color, metallic: float = 0.0, roughness: float = 0.8) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -111,8 +112,11 @@ func build_drone(body: Node3D) -> void:
 	var lens := material(Color("122c43"), 0.65, 0.14)
 	ellipsoid(body, Vector3(0, 0.015, 0), Vector3(0.245, 0.13, 0.39), shell)
 	ellipsoid(body, Vector3(0, -0.043, 0.015), Vector3(0.205, 0.075, 0.32), trim)
-	box(body, Vector3(0.11, 0.08, 0.07), Vector3(0, -0.045, -0.19), trim)
-	var glass := cylinder(body, 0.029, 0.018, Vector3(0, -0.045, -0.235), lens)
+	gimbal_pivot.name = "GimbalPivot"
+	body.add_child(gimbal_pivot)
+	gimbal_pivot.position = Vector3(0, -0.045, -0.19)
+	box(gimbal_pivot, Vector3(0.11, 0.08, 0.07), Vector3.ZERO, trim)
+	var glass := cylinder(gimbal_pivot, 0.029, 0.018, Vector3(0, 0, -0.045), lens)
 	glass.rotation.x = PI / 2.0
 	for x in [-1, 1]:
 		for z in [-1, 1]:
@@ -132,6 +136,9 @@ func build_drone(body: Node3D) -> void:
 			led.emission_enabled = true
 			led.emission = led.albedo_color
 			box(body, Vector3(0.028, 0.015, 0.028), p + Vector3(0, -0.045, 0), led)
+
+func set_gimbal_pitch(deg: float) -> void:
+	gimbal_pivot.rotation_degrees.x = clampf(deg, -90.0, 30.0)
 
 func animate_rotors(dt: float, active: bool) -> void:
 	if not active:

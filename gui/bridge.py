@@ -1,4 +1,5 @@
 """Bridge adapter connecting upstream dji-rc2-linux-joystick to the web monitor."""
+import json
 import sys
 import threading
 import time
@@ -7,7 +8,7 @@ from pathlib import Path
 import usb.core
 from evdev import ecodes as e
 
-from gui import rc2_compat
+from gui import rc2_compat, rc2_features
 
 AXIS_NAMES = {
     "roll": "ABS_X",
@@ -29,7 +30,7 @@ BUTTON_META = [
 class BridgeState:
     """Thread-safe telemetry snapshot shared between the bridge loop and HTTP/SSE clients."""
 
-    def __init__(self, engine, cal, nodes, target_rate, throttle_half, config_path):
+    def __init__(self, engine, cal, nodes, target_rate, throttle_half, config_path, features=None):
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._seq = 0
@@ -45,9 +46,28 @@ class BridgeState:
         self.throttle_half = throttle_half
         self.config_path = str(config_path)
         self.has_calibration = Path(config_path).exists()
+        self.features = features if features is not None else rc2_features.RC2FeatureController()
+
+        self._last_status = "waiting"
+        self._last_detail = "Aguardando DJI RC 2 (2ca3:1021)"
+        self._last_raw = None
+        self._last_js = None
+        self._last_failsafe = True
         self._snapshot = self._build_snapshot(
-            "waiting", "Aguardando DJI RC 2 (2ca3:1021)", None, None, failsafe=True
+            self._last_status, self._last_detail, None, None, failsafe=True
         )
+
+    def _calibration_snapshot(self):
+        return {
+            ch: {
+                "min": int(self.cal[ch]["min"]),
+                "center": int(self.cal[ch]["center"]),
+                "max": int(self.cal[ch]["max"]),
+                "deadzone": float(self.cal[ch]["deadzone"]),
+                "invert": bool(self.cal[ch]["invert"]),
+            }
+            for ch in self.engine.rc2link.CHANNELS
+        }
 
     def _build_snapshot(self, status, detail, raw, js, failsafe):
         channels = {}
@@ -88,7 +108,22 @@ class BridgeState:
             "engine_root": str(self.engine.root),
             "channels": channels,
             "buttons": buttons,
+            "calibration": self._calibration_snapshot(),
+            "rc2": self.features.snapshot(),
+            "device_info": self.features.device_info_snapshot(),
         }
+
+    def _refresh_locked(self):
+        self._snapshot = self._build_snapshot(
+            self._last_status,
+            self._last_detail,
+            self._last_raw,
+            self._last_js,
+            failsafe=self._last_failsafe,
+        )
+        self._seq += 1
+        self._cond.notify_all()
+        return self._snapshot
 
     def set_status(self, status, detail, js, failsafe=True):
         with self._cond:
@@ -96,9 +131,14 @@ class BridgeState:
                 self._rate_count = 0
                 self._rate_hz = 0.0
                 self._rate_t = time.monotonic()
-            self._snapshot = self._build_snapshot(status, detail, None, js, failsafe=failsafe)
-            self._seq += 1
-            self._cond.notify_all()
+            if failsafe:
+                self.features.reset_failsafe()
+            self._last_status = status
+            self._last_detail = detail
+            self._last_raw = None
+            self._last_js = js
+            self._last_failsafe = failsafe
+            self._refresh_locked()
 
     def update_sample(self, raw, js):
         now = time.monotonic()
@@ -110,9 +150,85 @@ class BridgeState:
                 self._rate_hz = self._rate_count / dt
                 self._rate_count = 0
                 self._rate_t = now
-            self._snapshot = self._build_snapshot("connected", "RC 2 conectado", raw, js, failsafe=False)
-            self._seq += 1
-            self._cond.notify_all()
+
+            if js is not None:
+                mapped = rc2_features.remap_axes(js.axes, self.features.stick_mode)
+                if self.features.stick_mode != "mode2":
+                    for ch in ("roll", "pitch", "throttle", "yaw"):
+                        js.axes[ch] = mapped[ch]
+                        if hasattr(js, "_axis") and hasattr(js, "ui"):
+                            js._axis(ch, mapped[ch])
+                    if hasattr(js, "ui"):
+                        js.ui.syn()
+                btn_states = [bool(js.pressed.get(code, False)) for code, _, _ in BUTTON_META]
+                self.features.observe_sample(mapped, btn_states, now=now)
+
+            self._last_status = "connected"
+            self._last_detail = "RC 2 conectado"
+            self._last_raw = raw
+            self._last_js = js
+            self._last_failsafe = False
+            self._refresh_locked()
+
+    def apply_control(self, payload):
+        with self._cond:
+            self.features.apply_control(payload)
+            return self._refresh_locked()
+
+    def update_calibration(self, payload):
+        if not isinstance(payload, dict):
+            raise ValueError("Calibration payload must be a JSON object")
+        save = bool(payload.get("save", False))
+        reset = bool(payload.get("reset", False))
+        channels_in = payload.get("channels")
+
+        with self._cond:
+            rc2_js = self.engine.rc2_joystick
+            rc2link = self.engine.rc2link
+            if reset:
+                for ch in rc2link.CHANNELS:
+                    self.cal[ch].update(
+                        min=rc2link.RAW_MIN,
+                        center=rc2link.RAW_CENTER,
+                        max=rc2link.RAW_MAX,
+                        deadzone=rc2_js.DEADZONES[ch],
+                        invert=False,
+                    )
+            if channels_in is not None:
+                if not isinstance(channels_in, dict):
+                    raise ValueError("'channels' must be an object")
+                for ch, updates in channels_in.items():
+                    if ch not in self.cal:
+                        raise ValueError(f"Unknown channel {ch!r}")
+                    if not isinstance(updates, dict):
+                        raise ValueError(f"Channel {ch} update must be an object")
+                    if "deadzone" in updates:
+                        dz = updates["deadzone"]
+                        if isinstance(dz, bool) or not isinstance(dz, (int, float)):
+                            raise ValueError(f"Invalid deadzone for {ch}")
+                        if not 0.0 <= float(dz) < 0.5:
+                            raise ValueError(f"deadzone for {ch} must be in [0, 0.5)")
+                    if "invert" in updates and not isinstance(updates["invert"], bool):
+                        raise ValueError(f"invert for {ch} must be boolean")
+
+                for ch, updates in channels_in.items():
+                    if "deadzone" in updates:
+                        self.cal[ch]["deadzone"] = round(float(updates["deadzone"]), 4)
+                    if "invert" in updates:
+                        self.cal[ch]["invert"] = bool(updates["invert"])
+
+            if save:
+                cfg_path = Path(self.config_path)
+                cfg_path.parent.mkdir(parents=True, exist_ok=True)
+                cfg_path.write_text(json.dumps(self.cal, indent=2) + "\n", encoding="utf-8")
+                self.has_calibration = True
+
+            return self._refresh_locked()
+
+    def observe_duml_packet(self, pkt):
+        with self._cond:
+            self.features.observe_duml_packet(pkt)
+            return self._refresh_locked()
 
     def snapshot(self):
         with self._lock:
@@ -127,6 +243,31 @@ class BridgeState:
     def notify_all(self):
         with self._cond:
             self._cond.notify_all()
+
+
+def poll_sticks_with_inspector(engine, rc, rate, on_other_packet=None):
+    """Yield raw channel tuples at up to `rate` Hz while forwarding non-stick DUML packets."""
+    rc2_js = engine.rc2_joystick
+    rc2link = engine.rc2link
+    period = 1.0 / rate
+    last_reply = time.monotonic()
+    while True:
+        t0 = time.monotonic()
+        want = rc.send(rc2link.STICK_REQUEST).seq
+        vals = None
+        while vals is None and time.monotonic() - t0 < rc2_js.REPLY_TIMEOUT:
+            for p in rc.packets(timeout_ms=20):
+                if p.seq == want and rc2link.is_stick_reply(p):
+                    vals = rc2link.stick_values(p)
+                elif on_other_packet is not None:
+                    on_other_packet(p)
+        now = time.monotonic()
+        if vals is not None:
+            last_reply = now
+            yield vals
+        elif now - last_reply > rc2_js.LINK_TIMEOUT:
+            raise rc2_js.LinkLost(f"no stick replies for {rc2_js.LINK_TIMEOUT:g} s")
+        time.sleep(max(0.0, period - (time.monotonic() - t0)))
 
 
 def run_bridge(engine, args, start_web_server=None):
@@ -144,6 +285,10 @@ def run_bridge(engine, args, start_web_server=None):
             f"{rc2link.RAW_MIN}/{rc2link.RAW_CENTER}/{rc2link.RAW_MAX}"
         )
 
+    features = rc2_features.RC2FeatureController(
+        stick_mode=getattr(args, "stick_mode", None),
+        load_saved_prefs=True,
+    )
     state = BridgeState(
         engine=engine,
         cal=cal,
@@ -151,6 +296,7 @@ def run_bridge(engine, args, start_web_server=None):
         target_rate=args.rate,
         throttle_half=args.throttle_half,
         config_path=args.config,
+        features=features,
     )
     web_server = None
     debug = rc2_js.DebugView() if args.debug else None
@@ -186,7 +332,12 @@ def run_bridge(engine, args, start_web_server=None):
             rc2_js.log("RC 2 connected")
             state.set_status("connected", "RC 2 conectado", js, failsafe=False)
             try:
-                for raw in rc2_js.poll_sticks(rc, args.rate):
+                for raw in poll_sticks_with_inspector(
+                    engine,
+                    rc,
+                    args.rate,
+                    on_other_packet=state.observe_duml_packet,
+                ):
                     js.update(raw)
                     state.update_sample(raw, js)
                     if debug:

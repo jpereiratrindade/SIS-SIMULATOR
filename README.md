@@ -1,57 +1,107 @@
 # SIS-SIMULATOR
 
-Interface web e adaptador Python independente para monitorar e operar o controle
-**DJI RC 2** no Linux consumindo o repositório original
-`dji-rc2-linux-joystick` sem alterá-lo.
+Simulador de voo 3D (**Flight Lab** em Godot 4), **Monitor Web** local para o controle **DJI RC 2** (`http://127.0.0.1:8795`) e **bridge** Python (`run.py`) que consome o repositório original `dji-rc2-linux-joystick` sem alterá-lo.
 
 ## Executar
 
-### Comando único (`sis-simulator`)
+### Comando único (`sis-simulator`) — recomendado
 
-Instale o comando global (`~/.local/bin/sis-simulator`) e o atalho de aplicativo (`.desktop`) uma única vez:
+Instale o comando global (`~/.local/bin/sis-simulator`) e o atalho de aplicativo (`.desktop`) uma única vez (ou execute `./tools/sis-simulator` diretamente sem instalar):
 
 ```sh
 ./tools/sis-simulator --install
 ```
 
-Depois disso, de qualquer diretório, basta rodar:
+Depois disso, escolha o modo de execução conforme a interface desejada:
 
-```sh
-sis-simulator
-```
-
-Esse comando inicia a bridge do DJI RC 2 (ou reutiliza uma já ativa em `127.0.0.1:8795`), abre o simulador de voo no Godot e encerra a bridge automaticamente ao fechar o simulador. Sem instalar globalmente, use `./tools/sis-simulator`.
+- **Simulador 3D (Flight Lab em Godot) + bridge do DJI RC 2:**
+  ```sh
+  sis-simulator
+  ```
+  Inicia a bridge (ou reutiliza uma já ativa em `127.0.0.1:8795`), abre a janela do **Flight Lab** no Godot e encerra a bridge automaticamente ao fechar o simulador.
+- **Simulador 3D + Monitor Web no navegador:**
+  ```sh
+  sis-simulator --web
+  ```
+- **Apenas Monitor Web no navegador + bridge (sem abrir o Godot):**
+  ```sh
+  sis-simulator --no-flight --web
+  ```
+- **Apenas Simulador 3D (voo somente no teclado, sem bridge do RC 2):**
+  ```sh
+  sis-simulator --no-bridge
+  ```
 
 Opções úteis do `sis-simulator`:
-- `--web` / `-w`: abre também o monitor web no navegador (`http://127.0.0.1:8795`)
-- `--no-flight`: executa apenas a bridge e o monitor web (sem abrir o Godot)
-- `--no-bridge`: inicia apenas o simulador Godot (ex.: voo só no teclado)
+- `-w`, `--web`: abre o monitor web no navegador padrão (`http://127.0.0.1:8795`)
+- `--no-flight` (sinônimos `--bridge-only`, `--monitor`): inicia apenas a bridge e o servidor HTTP local sem abrir o Godot (adicione `--web` / `-w` para abrir a aba do navegador automaticamente)
+- `--no-bridge`: inicia apenas o simulador Godot (sem bridge do RC 2)
 - `--scene CAMINHO.glb`: carrega um cenário GLB no Flight Lab
 - `--renderer gl_compatibility`: altera o renderer do Godot (padrão `forward_plus`)
+- `--toolbox NOME`: força execução da bridge no toolbox indicado (padrão `dji-rc2`)
+- `--stick-mode MODO`: mapeamento dos sticks (`mode1`, `mode2` padrão, ou `mode3`)
 - `--calibrate`: executa a calibração interativa do DJI RC 2
+- `--probe`: executa a sonda passiva segura para mapear botões físicos (C/N/S, Pause/RTH, C1/C2, Foto/REC)
 - `--debug`: exibe logs e valores brutos da bridge no terminal
+- `--uninstall`: remove o comando global e o atalho `.desktop`
 
-### Execução manual da bridge
+### Execução manual (bridge e GUI separados)
 
-Requer Python 3.10+, as dependências do motor (`pyusb`, `evdev`) e a regra udev
-do `dji-rc2-linux-joystick` instalada no host (`sudo ./install-udev.sh`).
+> **Importante:** `run.py` inicia **apenas a bridge e o servidor HTTP local no terminal** — ele **não** abre nenhuma janela gráfica automaticamente (nem o navegador nem o Godot).
 
-No Fedora Silverblue com o toolbox `dji-rc2`:
+Pré-requisitos:
+- **Bridge:** Python 3.10+, dependências do motor (`pyusb`, `evdev`), regra udev do `dji-rc2-linux-joystick` instalada no host (`sudo ./install-udev.sh`) e, no Fedora Silverblue, o toolbox `dji-rc2`.
+- **Flight Lab (GUI 3D):** Godot 4.3+ nativo no host (`godot` ou `godot4` no `PATH`, ou variável `GODOT_BIN`).
 
-```sh
-toolbox run -c dji-rc2 python3 run.py --debug
-```
+1. **Terminal 1 — iniciar a bridge e o servidor HTTP do monitor web** (no Fedora Silverblue com o toolbox `dji-rc2`):
 
-Acesso local: `http://127.0.0.1:8795`.
+   ```sh
+   toolbox run -c dji-rc2 python3 run.py --debug
+   ```
 
-Opções principais:
+   Para ver a GUI do **Monitor Web**, abra `http://127.0.0.1:8795` no navegador.
+
+2. **Terminal 2 (no host) — abrir a GUI 3D do Flight Lab em Godot:**
+
+   ```sh
+   ./tools/run_flight.sh
+   ```
+
+   Variantes úteis:
+   ```sh
+   GODOT_BIN=/caminho/para/godot ./tools/run_flight.sh
+   FLIGHT_RENDERER=gl_compatibility ./tools/run_flight.sh
+   ./tools/run_flight.sh --scene=/caminho/para/cenario.glb
+   ```
+
+Opções principais do `run.py`:
 - `--port PORT` / `--host HOST`: endereço do monitor web (padrão `127.0.0.1:8795`)
 - `--no-web`: executa apenas a bridge/joystick sem iniciar o servidor HTTP
-- `--throttle-half`: mapeia a metade superior do throttle (repouso = zero)
+- `--throttle-half`: mapeia a metade superior do throttle (repouso = zero; **não** use com o Flight Lab)
 - `--rate HZ`: taxa de polling dos sticks (padrão `100`)
 - `--calibrate`: executa a calibração interativa do motor original
 - `--engine-root CAMINHO` ou variável `RC2_ENGINE_ROOT`: caminho do repositório
   `dji-rc2-linux-joystick` (padrão `../dji-rc2-linux-joystick`)
+- `--stick-mode MODO`: define `mode1`, `mode2` ou `mode3` (ou usa a preferência salva em `~/.config/rc2-joystick/rc2_prefs.json`)
+- `--debug`: imprime os valores brutos e de saída no terminal
+
+## Funcionalidades DJI RC 2
+
+O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a bridge, o Monitor Web (`http://127.0.0.1:8795`) e o Flight Lab (Godot 3D):
+
+- **Sticks e Modos de Controle (`Modo 1`, `Modo 2`, `Modo 3`)**: troca ao vivo pelo Monitor Web ou via `--stick-mode`.
+- **CSC (Combination Stick Command)**: segurar ambos os sticks em diagonal para baixo-dentro ou baixo-fora por `0,8 s` arma/desarma os motores (apenas em solo).
+- **Dials físicos**:
+  - **Dial Esquerdo (`ABS_RY`)**: inclina o gimbal de `-90°` (nadir) até `+30°` (e move a câmera FPV).
+  - **Dial Direito (`ABS_RZ`)**: controla o zoom da câmera (`1.0x` a `4.0x`).
+  - **Extremos dos Dials (`BTN 0..3`)**: configuráveis no Monitor Web para executar qualquer ação (`C1`/`C2`, câmera, foto, REC, RTH, Pause, etc.).
+- **Chave C / N / S**, **Flight Pause**, **RTH (Return-to-Home com altitude configurável)**, **Foco (AF)**, **Foto/Shutter (salva PNG em `~/Pictures/SIS-SIMULATOR/`)**, **Gravação (REC)** e **botões personalizáveis C1 / C2**: disponíveis no painel web, mapeáveis via `button_map.json` e com atalhos diretos no Flight Lab:
+  - `1` / `2`: alternar `RC 2` / `Teclado` (em solo) · `Espaço` ou `CSC`: armar/desarmar
+  - `M`: modo `CINE / NORMAL / SPORT` · `P`: Flight Pause · `H`: ativar/cancelar RTH
+  - `C`: câmera (`EXTERNA / FPV / VLOS / ORBITAL`) · `G`: gimbal `0° / -90°` · `[` / `]`: inclinar gimbal · `-` / `=`: zoom
+  - `F`: travar foco AF · `K`: tirar foto · `V`: iniciar/parar gravação · `F2` / `F3`: acionar `C1` / `C2` · `F1`: diagnóstico HUD · `R`: reiniciar
+- **Calibração fina ao vivo**: ajuste de *deadzone* e inversão por canal direto no Monitor Web (`/api/calibration`), com opção de salvar em `~/.config/rc2-joystick/calibration.json`.
+- **Sonda passiva segura (`--probe`)**: como o pacote DUML `06/01` expõe apenas os 6 eixos analógicos, execute `sis-simulator --probe -- --write-map` com o RC 2 plugado para inspecionar pacotes passivos e gerar `~/.config/rc2-joystick/button_map.json` sem enviar comandos não verificados ao controle.
 
 ## Integração com `dji-rc2-linux-joystick`
 
@@ -66,8 +116,18 @@ original.
 
 ## Validar
 
+Testes unitários e de integração da bridge/launcher:
+
 ```sh
 toolbox run -c dji-rc2 python3 -m unittest discover -s gui -t . -v
+```
+
+Smoke test do Flight Lab (Godot):
+
+```sh
+./tools/sis-simulator --no-bridge --smoke-test
+# alternativa headless:
+godot --headless --path flight_lab --rendering-method gl_compatibility -- --smoke-test
 ```
 
 ## Licença e créditos

@@ -52,7 +52,7 @@ exit 0
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        for flag in ("--web", "--no-flight", "--no-bridge", "--scene", "--install"):
+        for flag in ("--web", "--no-flight", "--no-bridge", "--scene", "--install", "--probe", "--stick-mode"):
             self.assertIn(flag, proc.stdout)
 
     def test_install_and_uninstall_in_temp_home(self):

@@ -21,6 +21,8 @@ RUN_FLIGHT=1
 RUN_BRIDGE=1
 DEBUG=0
 CALIBRATE=0
+PROBE=0
+STICK_MODE=""
 ACTION="run"
 SCENE=""
 RENDERER="${FLIGHT_RENDERER:-}"
@@ -54,9 +56,11 @@ Opcoes:
       --host HOST         Host HTTP do monitor (padrao: 127.0.0.1)
       --port PORTA        Porta HTTP do monitor (padrao: 8795)
       --rate HZ           Taxa de polling da bridge em Hz
+      --stick-mode MODO   Mapeamento dos sticks (mode1, mode2, mode3)
       --engine-root DIR   Caminho do repositorio dji-rc2-linux-joystick
       --debug             Imprime valores brutos/saida da bridge e logs
       --calibrate         Executa calibracao interativa do DJI RC 2
+      --probe             Executa sonda passiva segura para botoes fisicos do RC 2
       --smoke-test        Executa smoke test do Flight Lab
       --install           Instala comando global (~/.local/bin/sis-simulator) e atalho .desktop
       --uninstall         Remove comando global e atalho .desktop
@@ -154,6 +158,15 @@ while [[ $# -gt 0 ]]; do
       RATE="${1#--rate=}"
       shift
       ;;
+    --stick-mode)
+      require_value "$1" "$#"
+      STICK_MODE="$2"
+      shift 2
+      ;;
+    --stick-mode=*)
+      STICK_MODE="${1#--stick-mode=}"
+      shift
+      ;;
     --engine-root)
       require_value "$1" "$#"
       ENGINE_ROOT="$2"
@@ -169,6 +182,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --calibrate)
       CALIBRATE=1
+      shift
+      ;;
+    --probe)
+      PROBE=1
       shift
       ;;
     --smoke-test)
@@ -271,7 +288,7 @@ elif [[ "$ACTION" == "uninstall" ]]; then
   exit 0
 fi
 
-if [[ "$CALIBRATE" -eq 0 && "$RUN_BRIDGE" -eq 0 && "$RUN_FLIGHT" -eq 0 ]]; then
+if [[ "$CALIBRATE" -eq 0 && "$PROBE" -eq 0 && "$RUN_BRIDGE" -eq 0 && "$RUN_FLIGHT" -eq 0 ]]; then
   echo "Erro: --no-bridge e --no-flight nao podem ser usados juntos." >&2
   exit 2
 fi
@@ -379,6 +396,19 @@ trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
+if [[ "$PROBE" -eq 1 ]]; then
+  BRIDGE_MODE="$(detect_bridge_mode)"
+  PROBE_ARGS=()
+  if [[ -n "$ENGINE_ROOT" ]]; then
+    PROBE_ARGS+=(--engine-root "$ENGINE_ROOT")
+  fi
+  if [[ "$BRIDGE_MODE" == "toolbox" ]]; then
+    exec toolbox run -c "$TOOLBOX" python3 "$ROOT/tools/rc2_probe_controls.py" "${PROBE_ARGS[@]}" "${FLIGHT_ARGS[@]}"
+  else
+    exec python3 "$ROOT/tools/rc2_probe_controls.py" "${PROBE_ARGS[@]}" "${FLIGHT_ARGS[@]}"
+  fi
+fi
+
 if [[ "$CALIBRATE" -eq 1 ]]; then
   BRIDGE_MODE="$(detect_bridge_mode)"
   CAL_ARGS=(--calibrate)
@@ -399,6 +429,9 @@ start_bridge() {
   local bridge_args=(--host "$HOST" --port "$PORT")
   if [[ -n "$RATE" ]]; then
     bridge_args+=(--rate "$RATE")
+  fi
+  if [[ -n "$STICK_MODE" ]]; then
+    bridge_args+=(--stick-mode "$STICK_MODE")
   fi
   if [[ -n "$ENGINE_ROOT" ]]; then
     bridge_args+=(--engine-root "$ENGINE_ROOT")

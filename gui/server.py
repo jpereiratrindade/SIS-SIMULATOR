@@ -8,7 +8,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from gui import bridge, rc2_compat
+from gui import bridge, rc2_compat, rc2_features
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 STATIC_FILES = {
@@ -18,6 +18,7 @@ STATIC_FILES = {
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
 }
 MIN_SSE_INTERVAL = 1.0 / 60.0
+MAX_POST_BYTES = 16384
 DEFAULT_CONFIG = (
     Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     / "rc2-joystick"
@@ -52,6 +53,62 @@ class _MonitorHandler(BaseHTTPRequestHandler):
             self._serve_sse()
         else:
             self.send_error(404, "Not Found")
+
+    def _read_json_body(self):
+        raw_len = self.headers.get("Content-Length")
+        if raw_len is None:
+            return None, (400, "Missing Content-Length")
+        try:
+            length = int(raw_len)
+        except ValueError:
+            return None, (400, "Invalid Content-Length")
+        if length < 0:
+            return None, (400, "Invalid Content-Length")
+        if length > MAX_POST_BYTES:
+            return None, (413, "Payload Too Large")
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            return json.loads(raw.decode("utf-8")), None
+        except (UnicodeDecodeError, ValueError) as exc:
+            return None, (400, f"Invalid JSON: {exc}")
+
+    def _send_json(self, status, payload):
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path not in ("/api/rc2/control", "/api/calibration"):
+            self.send_error(404, "Not Found")
+            return
+
+        body, err = self._read_json_body()
+        if err is not None:
+            code, msg = err
+            self._send_json(code, {"ok": False, "error": msg})
+            return
+
+        try:
+            if path == "/api/rc2/control":
+                snap = self.server.state.apply_control(body)
+                self._send_json(200, {"ok": True, "rc2": snap["rc2"]})
+            else:
+                snap = self.server.state.update_calibration(body)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "calibration": snap["calibration"],
+                        "has_calibration": snap["has_calibration"],
+                    },
+                )
+        except ValueError as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
 
     def _serve_file(self, file_path, content_type):
         try:
@@ -174,6 +231,12 @@ def build_parser():
         help=f"arquivo de calibração (padrão {DEFAULT_CONFIG})",
     )
     ap.add_argument("--calibrate", action="store_true", help="mede centro/min/max e salva em --config")
+    ap.add_argument(
+        "--stick-mode",
+        choices=rc2_features.STICK_MODES,
+        default=None,
+        help="mapeamento dos sticks (mode1, mode2 ou mode3; padrão: salvo ou mode2)",
+    )
     return ap
 
 

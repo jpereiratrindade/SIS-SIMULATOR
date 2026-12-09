@@ -1,11 +1,13 @@
 """Unit and HTTP/SSE integration tests for SIS-SIMULATOR."""
 import json
+import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
-from gui import bridge, rc2_compat, server
+from gui import bridge, rc2_compat, rc2_features, rc2_probe, server
 
 
 class _FakeJoystick:
@@ -140,6 +142,205 @@ class BridgeStateAndServerTests(unittest.TestCase):
             srv.stop()
             elapsed = time.monotonic() - t0
             self.assertLess(elapsed, 1.0)
+
+
+class RC2FullFeaturesTests(unittest.TestCase):
+    def _post_json(self, url, payload):
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=2) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, json.loads(err.read().decode("utf-8"))
+
+    def test_remap_axes_modes(self):
+        base = {
+            "roll": 0.25,
+            "pitch": 0.5,
+            "throttle": -0.75,
+            "yaw": -0.4,
+            "left_dial": 0.3,
+            "right_dial": -0.2,
+        }
+        m2 = rc2_features.remap_axes(base, "mode2")
+        self.assertEqual(m2, base)
+
+        m1 = rc2_features.remap_axes(base, "mode1")
+        self.assertEqual(m1["pitch"], -0.75)
+        self.assertEqual(m1["throttle"], 0.5)
+        self.assertEqual(m1["roll"], 0.25)
+        self.assertEqual(m1["yaw"], -0.4)
+        self.assertEqual(m1["left_dial"], 0.3)
+
+        m3 = rc2_features.remap_axes(base, "mode3")
+        self.assertEqual(m3["roll"], -0.4)
+        self.assertEqual(m3["yaw"], 0.25)
+        self.assertEqual(m3["pitch"], -0.75)
+        self.assertEqual(m3["throttle"], 0.5)
+
+    def test_csc_detector_down_in_down_out_latch_and_reset(self):
+        csc = rc2_features.CSCDetector(hold_s=0.8, threshold=0.78)
+        down_in = {"roll": -0.9, "pitch": -0.9, "throttle": -0.9, "yaw": 0.9}
+        down_out = {"roll": 0.9, "pitch": -0.9, "throttle": -0.9, "yaw": -0.9}
+        neutral = {"roll": 0.0, "pitch": 0.0, "throttle": -1.0, "yaw": 0.0}
+
+        prog, trig = csc.update(down_in, now=10.0)
+        self.assertEqual(prog, 0.0)
+        self.assertFalse(trig)
+
+        prog, trig = csc.update(down_in, now=10.4)
+        self.assertAlmostEqual(prog, 0.5, places=2)
+        self.assertFalse(trig)
+
+        prog, trig = csc.update(down_in, now=10.85)
+        self.assertEqual(prog, 1.0)
+        self.assertTrue(trig)
+
+        # Latched while held in CSC corner
+        prog, trig = csc.update(down_in, now=11.5)
+        self.assertEqual(prog, 1.0)
+        self.assertFalse(trig)
+
+        # Release and test down-out
+        prog, trig = csc.update(neutral, now=11.6)
+        self.assertEqual(prog, 0.0)
+        self.assertFalse(trig)
+
+        csc.update(down_out, now=12.0)
+        prog, trig = csc.update(down_out, now=12.85)
+        self.assertTrue(trig)
+
+        csc.reset()
+        prog, trig = csc.update(down_out, now=13.0)
+        self.assertEqual(prog, 0.0)
+        self.assertFalse(trig)
+
+    def test_passive_packet_inspector_and_custom_button_map(self):
+        engine = rc2_compat.load_engine()
+        with tempfile.TemporaryDirectory() as tmp:
+            map_path = Path(tmp) / "button_map.json"
+            map_path.write_text(
+                json.dumps({
+                    "version": 1,
+                    "rules": [
+                        {"control": "c1", "cmd": "06/05", "offset": 2, "mask": 16, "mode": "bitmask"},
+                        {
+                            "control": "flight_mode",
+                            "cmd": "06/05",
+                            "offset": 1,
+                            "mask": 255,
+                            "mode": "enum",
+                            "values": {"0": "CINE", "1": "NORMAL", "2": "SPORT"},
+                        },
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            ctrl = rc2_features.RC2FeatureController(button_map_path=map_path)
+
+            pkt_id = engine.duml.Packet(
+                engine.duml.build(0x0D, 0x2A, 0x0751, 0x40, 0x00, 0x81, b"rc331\x00\x00\x00")
+            )
+            ctrl.observe_duml_packet(pkt_id)
+            info = ctrl.device_info_snapshot()
+            self.assertEqual(info["model_code"], "rc331")
+            self.assertEqual(info["model_name"], "DJI RC 2 (RC331)")
+            self.assertTrue(info["button_map_loaded"])
+
+            pkt_btn = engine.duml.Packet(
+                engine.duml.build(0x06, 0x0A, 0x0100, 0x00, 0x06, 0x05, b"\x00\x02\x10")
+            )
+            decoded = ctrl.observe_duml_packet(pkt_btn)
+            self.assertEqual(decoded["flight_mode"], "SPORT")
+            self.assertTrue(decoded["c1"])
+            snap = ctrl.snapshot()
+            self.assertEqual(snap["flight_mode"], "SPORT")
+            self.assertEqual(snap["c1_seq"], 1)
+            self.assertEqual(snap["gimbal_preset"], "nadir")
+
+    def test_http_post_control_and_calibration_endpoints(self):
+        engine = rc2_compat.load_engine()
+        cal = engine.rc2_joystick.load_calibration(Path("/nonexistent"))
+        js = _FakeJoystick(engine, cal)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "calibration.json"
+            prefs_path = Path(tmp) / "rc2_prefs.json"
+            features = rc2_features.RC2FeatureController(prefs_path=prefs_path)
+            state = bridge.BridgeState(
+                engine=engine,
+                cal=cal,
+                nodes=["/dev/input/event99"],
+                target_rate=100,
+                throttle_half=False,
+                config_path=cfg_path,
+                features=features,
+            )
+            srv = server.start_web_server(state, "127.0.0.1", 0)
+            try:
+                code, res = self._post_json(
+                    srv.url + "/api/rc2/control",
+                    {"flight_mode": "SPORT", "rth_altitude_m": 45, "action": "toggle_record"},
+                )
+                self.assertEqual(code, 200)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["rc2"]["flight_mode"], "SPORT")
+                self.assertEqual(res["rc2"]["rth_altitude_m"], 45.0)
+                self.assertTrue(res["rc2"]["recording"])
+
+                code_bad, res_bad = self._post_json(
+                    srv.url + "/api/rc2/control",
+                    {"flight_mode": "INVALID_MODE"},
+                )
+                self.assertEqual(code_bad, 400)
+                self.assertFalse(res_bad["ok"])
+
+                code_cal, res_cal = self._post_json(
+                    srv.url + "/api/calibration",
+                    {"channels": {"roll": {"deadzone": 0.05, "invert": True}}, "save": True},
+                )
+                self.assertEqual(code_cal, 200)
+                self.assertTrue(res_cal["ok"])
+                self.assertTrue(res_cal["has_calibration"])
+                self.assertEqual(res_cal["calibration"]["roll"]["deadzone"], 0.05)
+                self.assertTrue(res_cal["calibration"]["roll"]["invert"])
+                self.assertTrue(cfg_path.is_file())
+
+                code_cal_bad, _ = self._post_json(
+                    srv.url + "/api/calibration",
+                    {"channels": {"roll": {"deadzone": 0.9}}},
+                )
+                self.assertEqual(code_cal_bad, 400)
+            finally:
+                srv.stop()
+
+    def test_probe_analyze_deltas_and_generate_button_map(self):
+        base = [("06/05", b"\x00\x01\x00")]
+        act_c1 = [("06/05", b"\x00\x01\x10")]
+        act_c = [("06/05", b"\x00\x00\x00")]
+        act_s = [("06/05", b"\x00\x02\x00")]
+
+        delta_c1 = rc2_probe.analyze_packet_deltas(base, act_c1)
+        self.assertEqual(len(delta_c1["changed_bytes"]), 1)
+        self.assertTrue(delta_c1["changed_bytes"][0]["is_single_bit"])
+
+        findings = {
+            "c1": delta_c1,
+            "flight_mode_C": rc2_probe.analyze_packet_deltas(base, act_c),
+            "flight_mode_S": rc2_probe.analyze_packet_deltas(base, act_s),
+        }
+        bmap = rc2_probe.generate_button_map(findings)
+        ctrls = {r["control"]: r for r in bmap["rules"]}
+        self.assertIn("c1", ctrls)
+        self.assertEqual(ctrls["c1"]["mask"], 16)
+        self.assertIn("flight_mode", ctrls)
+        self.assertEqual(ctrls["flight_mode"]["values"], {"0": "CINE", "2": "SPORT"})
 
 
 if __name__ == "__main__":
