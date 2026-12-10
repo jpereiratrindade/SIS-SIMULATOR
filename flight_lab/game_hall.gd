@@ -211,6 +211,8 @@ func load_profile() -> Dictionary:
 		"avatar_id": "falcon",
 		"player_name": "FALCON",
 		"time_limit_s": 120.0,
+		"wind_profile": "ALEATORIO",
+		"gust_mode": 3,
 		"runs_count": 0,
 		"best_score": 0,
 		"best_medal": "",
@@ -225,6 +227,11 @@ func load_profile() -> Dictionary:
 			defaults["avatar_id"] = av_id
 			defaults["player_name"] = sanitize_name(str(parsed.get("player_name", "FALCON")), "FALCON")
 			defaults["time_limit_s"] = clampf(float(parsed.get("time_limit_s", 120.0)), 60.0, 300.0)
+			var wp := str(parsed.get("wind_profile", "ALEATORIO")).to_upper()
+			if not (wp in ["CALMO", "BRISA", "MODERADO", "FORTE", "ALEATORIO"]):
+				wp = "ALEATORIO"
+			defaults["wind_profile"] = wp
+			defaults["gust_mode"] = clampi(int(parsed.get("gust_mode", 3)), 0, 3)
 			defaults["runs_count"] = maxi(0, int(parsed.get("runs_count", 0)))
 			defaults["best_score"] = maxi(0, int(parsed.get("best_score", 0)))
 			defaults["best_medal"] = str(parsed.get("best_medal", ""))
@@ -245,6 +252,16 @@ func set_profile_selection(avatar_id: String, player_name: String, time_limit_s:
 	profile["avatar_id"] = valid_id
 	profile["player_name"] = sanitize_name(player_name, str(av["name"]))
 	profile["time_limit_s"] = clampf(time_limit_s, 60.0, 300.0)
+	save_profile()
+
+func set_profile_wind(wind_profile: String, gust_mode: int) -> void:
+	if profile.is_empty():
+		load_profile()
+	var wp := wind_profile.strip_edges().to_upper()
+	if not (wp in ["CALMO", "BRISA", "MODERADO", "FORTE", "ALEATORIO"]):
+		wp = "ALEATORIO"
+	profile["wind_profile"] = wp
+	profile["gust_mode"] = clampi(gust_mode, 0, 3)
 	save_profile()
 
 func _medal_rank(medal: String) -> int:

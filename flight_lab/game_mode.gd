@@ -29,6 +29,8 @@ var outcome: String = ""
 
 var avatar_id: String = "falcon"
 var player_name: String = "FALCON"
+var wind_profile: String = "ALEATORIO"
+var gust_mode: int = 3
 var streak: int = 0
 var max_streak: int = 0
 var cp_pts: int = 0
@@ -60,6 +62,8 @@ func _ready() -> void:
 	avatar_id = str(prof.get("avatar_id", "falcon"))
 	player_name = str(prof.get("player_name", "FALCON"))
 	time_limit_s = clampf(float(prof.get("time_limit_s", 120.0)), 60.0, 300.0)
+	wind_profile = str(prof.get("wind_profile", "ALEATORIO"))
+	gust_mode = clampi(int(prof.get("gust_mode", 3)), 0, 3)
 	time_left_s = time_limit_s
 
 	_mat_next = _make_mat(Color("ffc777"))
@@ -240,6 +244,14 @@ func set_time_limit(limit_s: float) -> void:
 	if not started and not finished:
 		time_left_s = time_limit_s
 	hall.set_profile_selection(avatar_id, player_name, time_limit_s)
+
+func set_wind_config(new_profile: String, new_gust_mode: int) -> void:
+	var wp := new_profile.strip_edges().to_upper()
+	if not (wp in ["CALMO", "BRISA", "MODERADO", "FORTE", "ALEATORIO"]):
+		wp = "ALEATORIO"
+	wind_profile = wp
+	gust_mode = clampi(new_gust_mode, 0, 3)
+	hall.set_profile_wind(wind_profile, gust_mode)
 
 func apply_academy_student(student_alias: String) -> void:
 	var trimmed := student_alias.strip_edges()
@@ -439,5 +451,7 @@ func get_snapshot(drone_pos: Vector3, home_pos: Vector3) -> Dictionary:
 		"hall_revision": hall.revision,
 		"best_score": int(best.get("score", 0)),
 		"best_player": str(best.get("player_name", "—")),
+		"wind_profile": wind_profile,
+		"gust_mode": gust_mode,
 		"profile": hall.get_profile().duplicate(true),
 	}

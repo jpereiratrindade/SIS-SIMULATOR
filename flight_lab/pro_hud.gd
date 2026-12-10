@@ -1,14 +1,16 @@
 extends Control
-## Display-only HUD: no flight commands or network requests.
+## Clean DJI RC 2 / DJI Fly HUD with tactical top-down minimap and optional F1 diagnostics.
 const GameAvatars = preload("res://game_avatars.gd")
+
 const INK := Color("e9f1f6")
-const MUTED := Color("a4b9c8")
+const MUTED := Color("9ab0c0")
 const CYAN := Color("59d9ef")
 const GREEN := Color("70e0aa")
 const AMBER := Color("ffc777")
 const RED := Color("ff8181")
+
 var data: Dictionary = {}
-var details := true
+var details := false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -18,31 +20,26 @@ func update_display(snapshot: Dictionary) -> void:
 	data = snapshot
 	queue_redraw()
 
-func _panel(rect: Rect2, accent: Color = Color("324b5c")) -> void:
+func _panel(rect: Rect2, accent: Color = Color("2b4354"), alpha: float = 0.84) -> void:
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.035, 0.075, 0.105, 0.88)
+	style.bg_color = Color(0.032, 0.068, 0.098, alpha)
 	style.border_color = accent
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(10)
+	style.set_corner_radius_all(9)
 	draw_style_box(style, rect)
 
-func _text(pos: Vector2, value: String, px: int = 15, color: Color = INK, width: float = -1.0) -> void:
+func _text(pos: Vector2, value: String, px: int = 14, color: Color = INK, width: float = -1.0) -> void:
 	draw_string(ThemeDB.fallback_font, pos, value, HORIZONTAL_ALIGNMENT_LEFT, width, px, color)
 
-func _metric(pos: Vector2, caption: String, value: String, unit: String) -> void:
-	_text(pos, caption, 12, MUTED)
-	_text(pos + Vector2(0, 31), value, 27, INK)
-	_text(pos + Vector2(0, 49), unit, 12, MUTED)
-
 func _stick(center: Vector2, value: Vector2, label: String, live: bool) -> void:
-	draw_circle(center, 37, Color("172b39"))
-	draw_arc(center, 37, 0, TAU, 64, Color("4b697b"), 1.5, true)
-	draw_line(center - Vector2(37, 0), center + Vector2(37, 0), Color("365263"))
-	draw_line(center - Vector2(0, 37), center + Vector2(0, 37), Color("365263"))
-	var p := center + Vector2(value.x, -value.y).limit_length() * 31.0
+	draw_circle(center, 35, Color("172b39"))
+	draw_arc(center, 35, 0, TAU, 48, Color("4b697b"), 1.5, true)
+	draw_line(center - Vector2(35, 0), center + Vector2(35, 0), Color("365263"))
+	draw_line(center - Vector2(0, 35), center + Vector2(0, 35), Color("365263"))
+	var p := center + Vector2(value.x, -value.y).limit_length() * 29.0
 	draw_line(center, p, CYAN if live else MUTED, 2.0, true)
-	draw_circle(p, 6, CYAN if live else MUTED)
-	_text(center + Vector2(-36, 55), label, 11, MUTED)
+	draw_circle(p, 5.5, CYAN if live else MUTED)
+	_text(center + Vector2(-34, 51), label, 10, MUTED)
 
 func _draw_dial_bar(pos: Vector2, width: float, value: float, caption: String, live: bool) -> void:
 	_text(pos, caption, 10, MUTED)
@@ -68,40 +65,145 @@ func _academy_color(ac_mode: String) -> Color:
 		return GREEN
 	return MUTED
 
-func _draw_radar(origin: Vector2, radius: float) -> void:
-	_panel(Rect2(origin.x - radius - 10.0, origin.y - radius - 10.0, radius * 2.0 + 20.0, radius * 2.0 + 28.0))
-	draw_circle(origin, radius, Color("10202b"))
-	draw_arc(origin, radius, 0, TAU, 48, Color("3b5769"), 1.2, true)
-	draw_arc(origin, radius * 0.5, 0, TAU, 36, Color("243947"), 1.0, true)
-	# Home marker in center
-	_text(origin + Vector2(-4, 4), "H", 11, AMBER)
-	# Next checkpoint target dot in Game mode
+func _clamp_to_rect(p: Vector2, inner: Rect2) -> Vector2:
+	return Vector2(
+		clampf(p.x, inner.position.x, inner.position.x + inner.size.x),
+		clampf(p.y, inner.position.y, inner.position.y + inner.size.y)
+	)
+
+func _draw_minimap(rect: Rect2) -> void:
+	_panel(rect, Color("355469"), 0.88)
+	var inner := rect.grow(-5.0)
+	draw_rect(inner, Color("0a1721"), true)
+
+	var c := inner.get_center()
+	var half := minf(inner.size.x, inner.size.y) * 0.5
+	const WORLD_RANGE := 55.0
+	var scale := half / WORLD_RANGE
+	var drone_xz: Vector2 = data.get("drone_pos_xz", Vector2.ZERO)
+	var home_xz: Vector2 = data.get("home_pos_xz", Vector2.ZERO)
+
+	# Concentric range rings (25m and 50m)
+	draw_arc(c, 25.0 * scale, 0.0, TAU, 36, Color("183040"), 1.0, true)
+	draw_arc(c, 50.0 * scale, 0.0, TAU, 48, Color("203c4f"), 1.0, true)
+	draw_line(Vector2(inner.position.x, c.y), Vector2(inner.position.x + inner.size.x, c.y), Color("142633"), 1.0)
+	draw_line(Vector2(c.x, inner.position.y), Vector2(c.x, inner.position.y + inner.size.y), Color("142633"), 1.0)
+
+	var to_map := func(wx: float, wz: float) -> Vector2:
+		return c + Vector2(wx - drone_xz.x, wz - drone_xz.y) * scale
+
+	# Dirt trail line (x = 14 + sin(z * 0.045) * 3)
+	var trail_pts := PackedVector2Array()
+	for step_i in range(-7, 8):
+		var tz := drone_xz.y + float(step_i) * 8.0
+		var tx := 14.0 + sin(tz * 0.045) * 3.0
+		var mp: Vector2 = to_map.call(tx, tz)
+		if inner.has_point(mp):
+			trail_pts.append(mp)
+	if trail_pts.size() >= 2:
+		draw_polyline(trail_pts, Color(0.45, 0.36, 0.24, 0.55), 3.0, true)
+
+	# World obstacles (trees, tower, fence, cables, poles)
+	var obs_list: Array = data.get("obstacles", [])
+	for item in obs_list:
+		if not item is Dictionary:
+			continue
+		var kind := str(item.get("kind", ""))
+		var oc: Vector3 = item.get("center", Vector3.ZERO)
+		if kind == "fence":
+			var p0: Vector2 = to_map.call(oc.x, -12.0)
+			var p1: Vector2 = to_map.call(oc.x, -88.0)
+			if inner.has_point(p0) or inner.has_point(p1):
+				draw_line(_clamp_to_rect(p0, inner), _clamp_to_rect(p1, inner), Color("7a654a"), 2.0)
+		elif kind == "cable":
+			var c0: Vector2 = to_map.call(oc.x, -18.0)
+			var c1: Vector2 = to_map.call(oc.x, -66.0)
+			if inner.has_point(c0) or inner.has_point(c1):
+				draw_line(_clamp_to_rect(c0, inner), _clamp_to_rect(c1, inner), Color("94a3b8"), 1.5)
+		elif kind == "tree":
+			var tp: Vector2 = to_map.call(oc.x, oc.z)
+			if tp.distance_to(c) <= half - 4.0:
+				var tr := maxf(3.2, float(item.get("canopy_radius", 2.3)) * scale)
+				draw_circle(tp, tr, Color(0.24, 0.45, 0.22, 0.85))
+				draw_arc(tp, tr, 0.0, TAU, 16, Color("65a34e"), 1.0, true)
+		elif kind == "tower":
+			var tw: Vector2 = to_map.call(oc.x, oc.z)
+			if inner.has_point(tw):
+				draw_circle(tw, 4.5, Color("ef4444"))
+				draw_arc(tw, 6.0, 0.0, TAU, 16, INK, 1.0, true)
+		elif kind == "pole":
+			var pl: Vector2 = to_map.call(oc.x, oc.z)
+			if inner.has_point(pl):
+				draw_circle(pl, 2.5, AMBER)
+
+	# Game Mode checkpoints & route
 	var g_info: Dictionary = data.get("game", {})
-	if bool(g_info.get("active", false)) and int(g_info.get("next_cp", 0)) < int(g_info.get("total_cp", 5)):
-		var cp_rel: Vector2 = g_info.get("next_cp_rel", Vector2.ZERO)
-		var cp_scaled := Vector2(cp_rel.x, cp_rel.y) / 100.0 * (radius - 6.0)
-		if cp_scaled.length() > radius - 6.0:
-			cp_scaled = cp_scaled.normalized() * (radius - 6.0)
-		draw_circle(origin + cp_scaled, 4.5, AMBER)
-		draw_arc(origin + cp_scaled, 7.0, 0, TAU, 16, AMBER, 1.2, true)
-	# Relative drone position (scale: 120m -> radius)
-	var rel: Vector2 = data.get("drone_rel", Vector2.ZERO)
-	var scaled := Vector2(rel.x, rel.y) / 100.0 * (radius - 6.0)
-	if scaled.length() > radius - 6.0:
-		scaled = scaled.normalized() * (radius - 6.0)
-	var dp := origin + scaled
+	if bool(g_info.get("active", false)):
+		var cps: Array = data.get("game_checkpoints", [])
+		var next_cp := int(g_info.get("next_cp", 0))
+		var prev_pt := c
+		for i in range(cps.size()):
+			var cp_item: Variant = cps[i]
+			if not cp_item is Dictionary:
+				continue
+			var cp_v: Vector3 = cp_item.get("pos", Vector3.ZERO)
+			var cp_p: Vector2 = to_map.call(cp_v.x, cp_v.z)
+			var cp_clamped := _clamp_to_rect(cp_p, inner.grow(-6.0))
+			if i >= next_cp:
+				draw_line(prev_pt, cp_clamped, Color(1.0, 0.78, 0.46, 0.40), 1.2)
+				prev_pt = cp_clamped
+			var col := GREEN if i < next_cp else (AMBER if i == next_cp else CYAN)
+			draw_circle(cp_clamped, 4.0 if i == next_cp else 3.0, col)
+			if i == next_cp:
+				draw_arc(cp_clamped, 6.5, 0.0, TAU, 16, AMBER, 1.3, true)
+
+	# Flight breadcrumb trail
+	var ftrail: Array = data.get("flight_trail", [])
+	if ftrail.size() >= 2:
+		var mapped_trail := PackedVector2Array()
+		for pt in ftrail:
+			if pt is Vector2:
+				var mp2: Vector2 = to_map.call(pt.x, pt.y)
+				if inner.has_point(mp2):
+					mapped_trail.append(mp2)
+		if mapped_trail.size() >= 2:
+			draw_polyline(mapped_trail, Color(0.35, 0.85, 0.94, 0.72), 1.6, true)
+
+	# Home Pad marker (clamped to minimap border if far away)
+	var hp: Vector2 = _clamp_to_rect(to_map.call(home_xz.x, home_xz.y), inner.grow(-8.0))
+	draw_rect(Rect2(hp - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), Color("1a2c38"), true)
+	draw_rect(Rect2(hp - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), AMBER, false, 1.2)
+	_text(hp + Vector2(-3.2, 3.5), "H", 9, AMBER)
+
+	# Drone heading cone + directional chevron at center
 	var h_rad := deg_to_rad(float(data.get("heading", 0.0)))
-	var dir := Vector2(sin(h_rad), -cos(h_rad))
-	draw_circle(dp, 4.5, CYAN)
-	draw_line(dp, dp + dir * 11.0, CYAN, 2.0)
-	# Wind indicator arrow
+	var fwd := Vector2(sin(h_rad), -cos(h_rad))
+	var rgt := Vector2(fwd.y, -fwd.x)
+	var fov_l := (fwd.rotated(-0.52)) * 24.0
+	var fov_r := (fwd.rotated(0.52)) * 24.0
+	draw_colored_polygon(PackedVector2Array([c, c + fov_l, c + fov_r]), Color(0.35, 0.85, 0.94, 0.16))
+	var chev := PackedVector2Array([
+		c + fwd * 8.0,
+		c - fwd * 5.0 + rgt * 5.5,
+		c - fwd * 2.0,
+		c - fwd * 5.0 - rgt * 5.5,
+	])
+	draw_colored_polygon(chev, CYAN)
+
+	# Wind compass arrow in top-right corner of minimap
 	var wspd := float(data.get("wind_speed_ms", 0.0))
+	var gust_on := bool(data.get("gust_active", false))
+	var wc := inner.position + Vector2(inner.size.x - 18.0, 16.0)
+	draw_circle(wc, 11.0, Color(0.05, 0.10, 0.14, 0.85))
 	if wspd > 0.3:
 		var wrad := deg_to_rad(float(data.get("wind_dir_deg", 0.0)))
 		var wdir := Vector2(sin(wrad), -cos(wrad))
-		var w0 := origin + Vector2(radius - 14.0, -radius + 14.0)
-		draw_line(w0 - wdir * 7.0, w0 + wdir * 7.0, AMBER, 1.5)
-	_text(Vector2(origin.x - radius - 2.0, origin.y + radius + 12.0), "RADAR HOME / VLOS", 9, MUTED)
+		var wcol := AMBER if gust_on or wspd >= 8.0 else CYAN
+		draw_line(wc - wdir * 7.0, wc + wdir * 7.0, wcol, 1.8)
+		draw_circle(wc + wdir * 7.0, 2.0, wcol)
+	_text(inner.position + Vector2(inner.size.x - 36.0, 36.0), "%.0fm/s" % wspd, 9, AMBER if gust_on else MUTED)
+	_text(inner.position + Vector2(6.0, 12.0), "N", 9, MUTED)
+	_text(inner.position + Vector2(5.0, inner.size.y - 5.0), "MINIMAPA", 9, MUTED)
 
 func _draw_proximity_arcs(w: float, h: float, prox: Dictionary) -> void:
 	var c := Vector2(w * 0.5, h * 0.5)
@@ -109,7 +211,7 @@ func _draw_proximity_arcs(w: float, h: float, prox: Dictionary) -> void:
 		["front", -PI * 0.75, -PI * 0.25, Vector2(0, -108)],
 		["right", -PI * 0.25, PI * 0.25, Vector2(118, 4)],
 		["back", PI * 0.25, PI * 0.75, Vector2(0, 122)],
-		["left", PI * 0.75, PI * 1.25, Vector2(-148, 4)],
+		["left", PI * 0.75, 1.25 * PI, Vector2(-148, 4)],
 	]
 	for item in dirs:
 		var d := float(prox.get(item[0], 99.9))
@@ -120,67 +222,56 @@ func _draw_proximity_arcs(w: float, h: float, prox: Dictionary) -> void:
 		_text(c + item[3], "%.1fm" % d, 12, col)
 
 func _draw_game_scoreboard(w: float, g_hud: Dictionary) -> void:
-	var box := Rect2(w * 0.5 - 270.0, 138.0, 540.0, 68.0)
+	var box := Rect2(w * 0.5 - 220.0, 54.0, 440.0, 52.0)
 	var av_id := str(g_hud.get("avatar_id", "falcon"))
 	var av := GameAvatars.get_by_id(av_id)
 	var av_col: Color = av["accent"]
 	var g_fin := bool(g_hud.get("finished", false))
-	_panel(box, AMBER if g_fin else av_col)
+	_panel(box, AMBER if g_fin else av_col, 0.88)
 
-	# Left: Avatar portrait + pilot name + streak badge
-	var av_center := Vector2(box.position.x + 32.0, box.position.y + 34.0)
-	GameAvatars.draw_avatar(self, av_center, 20.0, av_id, true)
-	_text(Vector2(box.position.x + 60.0, box.position.y + 24.0), str(g_hud.get("player_name", "PILOTO")), 12, INK, 110.0)
+	var av_center := Vector2(box.position.x + 26.0, box.position.y + 26.0)
+	GameAvatars.draw_avatar(self, av_center, 17.0, av_id, true)
+	_text(Vector2(box.position.x + 50.0, box.position.y + 20.0), str(g_hud.get("player_name", "PILOTO")), 11, INK, 92.0)
 	var streak := int(g_hud.get("streak", 0))
 	if streak >= 2:
-		_text(Vector2(box.position.x + 60.0, box.position.y + 41.0), "STREAK x%d" % streak, 11, AMBER, 110.0)
+		_text(Vector2(box.position.x + 50.0, box.position.y + 35.0), "STREAK x%d" % streak, 10, AMBER, 92.0)
 	else:
-		_text(Vector2(box.position.x + 60.0, box.position.y + 41.0), str(av["name"]), 10, av_col, 110.0)
-	var photos_n := int(g_hud.get("photos_awarded", 0))
-	_text(Vector2(box.position.x + 60.0, box.position.y + 56.0), "FOTO %d/4" % photos_n, 10, MUTED, 110.0)
+		_text(Vector2(box.position.x + 50.0, box.position.y + 35.0), str(av["name"]), 10, av_col, 92.0)
+	_text(Vector2(box.position.x + 50.0, box.position.y + 47.0), "FOTO %d/4" % int(g_hud.get("photos_awarded", 0)), 9, MUTED, 92.0)
 
-	# Center: Arcade score + 5 ring progress dots + Home Pad indicator
 	var sc := int(g_hud.get("score", 0))
-	var cx := box.position.x + 190.0
-	_text(Vector2(cx, box.position.y + 23.0), "SCORE %05d" % sc, 18, Color("fbbf24") if g_fin else GREEN, 180.0)
+	var cx := box.position.x + 150.0
+	_text(Vector2(cx, box.position.y + 20.0), "SCORE %05d" % sc, 15, Color("fbbf24") if g_fin else GREEN, 155.0)
 
 	var n_cp := int(g_hud.get("next_cp", 0))
 	var tot_cp := int(g_hud.get("total_cp", 5))
 	for i in range(tot_cp):
-		var rc := Vector2(cx + 8.0 + float(i) * 24.0, box.position.y + 39.0)
+		var rc := Vector2(cx + 6.0 + float(i) * 20.0, box.position.y + 32.0)
 		var dot_col := GREEN if i < n_cp else (AMBER if i == n_cp and not g_fin else Color("2c4557"))
 		if i < n_cp:
-			draw_circle(rc, 6.5, dot_col)
+			draw_circle(rc, 5.2, dot_col)
 		else:
-			draw_arc(rc, 6.5, 0.0, TAU, 16, dot_col, 2.0, true)
+			draw_arc(rc, 5.2, 0.0, TAU, 16, dot_col, 1.8, true)
 			if i == n_cp and not g_fin:
-				draw_circle(rc, 2.8, AMBER)
-	# Home Pad marker after the 5 rings
-	var hc := Vector2(cx + 8.0 + float(tot_cp) * 24.0 + 4.0, box.position.y + 39.0)
+				draw_circle(rc, 2.2, AMBER)
+	var hc := Vector2(cx + 6.0 + float(tot_cp) * 20.0 + 3.0, box.position.y + 32.0)
 	var home_ready := n_cp >= tot_cp and not g_fin
-	draw_circle(hc, 7.5, Color("fbbf24") if home_ready else Color("172b39"))
-	draw_arc(hc, 7.5, 0.0, TAU, 16, AMBER if home_ready else Color("3b5769"), 1.5, true)
-	_text(hc + Vector2(-3.5, 3.5), "H", 9, Color("0a1720") if home_ready else MUTED)
+	draw_circle(hc, 6.2, Color("fbbf24") if home_ready else Color("172b39"))
+	draw_arc(hc, 6.2, 0.0, TAU, 16, AMBER if home_ready else Color("3b5769"), 1.3, true)
+	_text(hc + Vector2(-3.0, 3.0), "H", 8, Color("0a1720") if home_ready else MUTED)
 
-	var cp_msg := ""
-	if g_fin:
-		cp_msg = "MEDALHA %s" % str(g_hud.get("medal", "CONCLUÍDO"))
-	elif n_cp >= tot_cp:
-		cp_msg = "POUSE NO HOME PAD! (%.0fm)" % float(g_hud.get("next_cp_dist", 0.0))
-	else:
-		cp_msg = "ANEL %d/%d  •  %.0fm" % [n_cp + 1, tot_cp, float(g_hud.get("next_cp_dist", 0.0))]
-	_text(Vector2(cx, box.position.y + 59.0), cp_msg, 11, AMBER if home_ready else INK, 200.0)
+	var cp_msg := "MEDALHA %s" % str(g_hud.get("medal", "CONCLUÍDO")) if g_fin else ("POUSE NO HOME! (%.0fm)" % float(g_hud.get("next_cp_dist", 0.0)) if n_cp >= tot_cp else "ANEL %d/%d • %.0fm" % [n_cp + 1, tot_cp, float(g_hud.get("next_cp_dist", 0.0))])
+	_text(Vector2(cx, box.position.y + 47.0), cp_msg, 10, AMBER if home_ready else INK, 165.0)
 
-	# Right: Countdown timer + Best record comparison
 	var t_left := float(g_hud.get("time_left_s", 120.0))
 	var t_col := RED if t_left <= 15.0 else (AMBER if t_left <= 30.0 else INK)
-	var rx := box.position.x + 408.0
-	_text(Vector2(rx, box.position.y + 30.0), _format_rec(t_left), 24, t_col, 120.0)
+	var rx := box.position.x + 332.0
+	_text(Vector2(rx, box.position.y + 26.0), _format_rec(t_left), 20, t_col, 98.0)
 	var best_sc := int(g_hud.get("best_score", 0))
 	if sc > best_sc and sc > 0:
-		_text(Vector2(rx, box.position.y + 52.0), "★ RECORDE!", 11, Color("fbbf24"), 120.0)
+		_text(Vector2(rx, box.position.y + 43.0), "★ RECORDE!", 10, Color("fbbf24"), 98.0)
 	else:
-		_text(Vector2(rx, box.position.y + 52.0), "REC %d" % best_sc, 11, MUTED, 120.0)
+		_text(Vector2(rx, box.position.y + 43.0), "REC %d" % best_sc, 10, MUTED, 98.0)
 
 func _draw_game_waypoint(w: float, h: float, g_hud: Dictionary) -> void:
 	if bool(g_hud.get("finished", false)) or not g_hud.has("target_screen_pos"):
@@ -191,9 +282,11 @@ func _draw_game_waypoint(w: float, h: float, g_hud: Dictionary) -> void:
 	var is_home := int(g_hud.get("next_cp", 0)) >= int(g_hud.get("total_cp", 5))
 	var col := Color("fbbf24") if is_home else CYAN
 	var pad := 44.0
-	var inside := in_front and spos.x >= pad and spos.x <= w - pad and spos.y >= 115.0 and spos.y <= h - 120.0
+	var top_safe := 120.0
+	var bot_safe := h - 115.0
+	var inside := in_front and spos.x >= pad and spos.x <= w - pad and spos.y >= top_safe and spos.y <= bot_safe
 	if inside:
-		var r := 12.0
+		var r := 11.0
 		var pts := PackedVector2Array([
 			spos + Vector2(0.0, -r),
 			spos + Vector2(r, 0.0),
@@ -203,7 +296,7 @@ func _draw_game_waypoint(w: float, h: float, g_hud: Dictionary) -> void:
 		])
 		draw_polyline(pts, col, 2.0, true)
 		draw_circle(spos, 2.5, col)
-		_text(spos + Vector2(15.0, 4.0), label, 11, col)
+		_text(spos + Vector2(14.0, 4.0), label, 11, col)
 	else:
 		var center := Vector2(w * 0.5, h * 0.5)
 		var dir := (spos - center)
@@ -214,16 +307,16 @@ func _draw_game_waypoint(w: float, h: float, g_hud: Dictionary) -> void:
 		dir = dir.normalized()
 		var edge := Vector2(
 			clampf(center.x + dir.x * (w * 0.45), pad, w - pad),
-			clampf(center.y + dir.y * (h * 0.40), 115.0, h - 125.0)
+			clampf(center.y + dir.y * (h * 0.40), top_safe, bot_safe)
 		)
 		var perp := Vector2(-dir.y, dir.x)
 		var arrow := PackedVector2Array([
-			edge + dir * 12.0,
-			edge - dir * 6.0 + perp * 7.0,
-			edge - dir * 6.0 - perp * 7.0,
+			edge + dir * 11.0,
+			edge - dir * 5.0 + perp * 6.5,
+			edge - dir * 5.0 - perp * 6.5,
 		])
 		draw_colored_polygon(arrow, col)
-		_text(edge + Vector2(-36.0, 20.0), label, 10, col)
+		_text(edge + Vector2(-34.0, 18.0), label, 10, col)
 
 func _draw_game_popups(w: float, g_hud: Dictionary) -> void:
 	var popups: Array = g_hud.get("popups", [])
@@ -236,8 +329,8 @@ func _draw_game_popups(w: float, g_hud: Dictionary) -> void:
 		var col: Color = item.get("color", GREEN)
 		col.a = alpha
 		var txt := str(item.get("text", ""))
-		var y := 232.0 - age * 26.0 - float(popups.size() - 1 - i) * 18.0
-		_text(Vector2(w * 0.5 - 120.0, y), txt, 14, col, 240.0)
+		var y := 152.0 - age * 22.0 - float(popups.size() - 1 - i) * 18.0
+		_text(Vector2(w * 0.5 - 120.0, y), txt, 13, col, 240.0)
 
 func _draw() -> void:
 	if data.is_empty():
@@ -246,6 +339,7 @@ func _draw() -> void:
 	var h := size.y
 	if w < 800 or h < 450:
 		return
+
 	var live: bool = data.get("fresh", false)
 	var valid: bool = data.get("valid", false)
 	var armed: bool = data.get("armed", false)
@@ -262,208 +356,185 @@ func _draw() -> void:
 	var sig_pct: float = float(data.get("signal_pct", 100.0))
 	var apas_on: bool = bool(data.get("apas_enabled", true))
 	var mode_str := str(data.get("mode", "NORMAL"))
+	var g_hud: Dictionary = data.get("game", {})
+	var game_active := bool(g_hud.get("active", false))
+	var game_modal_open := bool(data.get("game_modal_open", false))
+	var show_game_hud := game_active and not game_modal_open
 
 	if photo_flash > 0.01:
 		draw_rect(Rect2(0, 0, w, h), Color(1.0, 1.0, 1.0, photo_flash * 0.25), true)
 
-	var link_color := GREEN if live else (AMBER if valid else RED)
-	var link := "RC 2 LIVE" if live else ("RC 2 STALE" if valid else "RC 2 INDISPONÍVEL")
+	# Slim DJI Fly top status strip (38px tall)
+	_panel(Rect2(12, 10, w - 24, 38), Color("2b4354"), 0.86)
+	var mode_col := AMBER if mode_str == "SPORT" else (CYAN if mode_str == "CINE" else GREEN)
+	_text(Vector2(24, 34), mode_str, 13, mode_col)
+	var state_txt := "ARMADO" if armed else ("HOLD" if airborne else "PRONTO")
+	var state_col := GREEN if armed else AMBER
+	if recording:
+		draw_circle(Vector2(98, 29), 4.5, RED)
+		state_txt = "REC " + _format_rec(float(data.get("record_elapsed", 0.0)))
+		state_col = RED
+	elif rth_active:
+		state_txt = "RTH (" + str(data.get("rth_phase", "")) + ")"
+		state_col = AMBER
+	elif flight_pause:
+		state_txt = "PAUSE"
+		state_col = AMBER
+	elif focus_locked:
+		state_txt = "AF LOCK"
+		state_col = GREEN
+	_text(Vector2(108 if recording else 92, 34), state_txt, 12, state_col)
+
 	var ac_online := bool(data.get("academy_online", false))
 	var ac_mode := str(data.get("academy_mode", ""))
 	var ac_label := str(data.get("academy_mode_label", "LOCAL"))
-	var scen_str := str(data.get("scenario", "LIVRE"))
-	_panel(Rect2(16, 16, w - 32, 66))
-	_text(Vector2(32, 42), "SIS / SIMULATOR", 21)
-	if ac_online:
-		var ac_col := _academy_color(ac_mode)
-		_text(Vector2(32, 64), "FLIGHT LAB  •  %s  •  ACADEMY: %s" % [scen_str, ac_label], 11, ac_col, 210)
-	else:
-		_text(Vector2(32, 64), "FLIGHT LAB  •  %s" % scen_str, 11, CYAN)
-	_text(Vector2(248, 42), str(data.get("scene", "")), 14, INK, maxf(80, w - 880))
-	_text(Vector2(248, 64), "%s  •  ZOOM %.1fx  •  SD %.1fGB" % [str(data.get("camera", "")), zoom_factor, float(data.get("sd_free_gb", 64.0))], 11, MUTED)
+	var ctx_txt := "MODO GAME • %s" % str(data.get("wind_profile", "BRISA")) if game_active else ("ACADEMY: %s" % ac_label if ac_online else str(data.get("scenario", "LIVRE")))
+	var ctx_col := GREEN if game_active else (_academy_color(ac_mode) if ac_online else CYAN)
+	_text(Vector2(204, 34), "%s  •  CAM %s" % [ctx_txt, str(data.get("camera", ""))], 11, ctx_col, maxf(120.0, w - 820.0))
 
-	# Systems strip (Battery, GNSS, Signal O4, Wind, APAS)
+	# Right status icons inside top strip
+	var sx := w - 585.0
+	var wspd := float(data.get("wind_speed_ms", 0.0))
+	var gust_on := bool(data.get("gust_active", false))
+	var wind_txt := "VENTO %.1f m/s%s" % [wspd, " • RAJADA!" if gust_on else ""]
+	_text(Vector2(sx, 34), wind_txt, 11, AMBER if (gust_on or wspd >= 8.0) else MUTED)
+	var apas_txt := "APAS OFF" if (not apas_on or mode_str == "SPORT") else "APAS ON"
+	_text(Vector2(sx + 152.0, 34), apas_txt, 11, AMBER if (not apas_on or mode_str == "SPORT") else GREEN)
+	var gnss_txt := "GNSS %d" % int(data.get("satellites", 18)) if gnss_on else "ATTI"
+	_text(Vector2(sx + 226.0, 34), gnss_txt, 11, GREEN if gnss_on else AMBER)
+	_text(Vector2(sx + 294.0, 34), "O4 %3.0f%%" % sig_pct, 11, RED if sig_pct <= 5.0 else MUTED)
 	var bat_col := RED if bat_pct <= 15.0 else (AMBER if bat_pct <= 28.0 else GREEN)
-	var sx := w - 670.0
-	_text(Vector2(sx, 42), "BAT %3.0f%% (%.1fV)" % [bat_pct, float(data.get("voltage", 16.8))], 13, bat_col)
-	var gnss_txt := "GNSS %d" % int(data.get("satellites", 18)) if gnss_on else "ATTI (SEM GNSS)"
-	_text(Vector2(sx + 132.0, 42), gnss_txt, 12, GREEN if gnss_on else AMBER)
-	_text(Vector2(sx, 64), "O4 %3.0f%%  •  VENTO %.1f m/s" % [sig_pct, float(data.get("wind_speed_ms", 0.0))], 11, RED if sig_pct <= 5.0 else MUTED)
-	var apas_txt := "APAS OFF (SPORT)" if mode_str == "SPORT" else ("APAS ON" if apas_on else "APAS OFF")
-	_text(Vector2(sx + 165.0, 64), apas_txt, 11, AMBER if (not apas_on or mode_str == "SPORT") else GREEN)
+	_text(Vector2(sx + 362.0, 34), "BAT %3.0f%%" % bat_pct, 12, bat_col)
+	var src_str := str(data.get("source", "RC2"))
+	var link_col := GREEN if (src_str == "TECLADO" or live) else (AMBER if valid else RED)
+	var link_lbl := "TECLADO" if src_str == "TECLADO" else ("RC 2" if live else ("STALE" if valid else "SEM RC2"))
+	draw_circle(Vector2(w - 92.0, 29.0), 4.5, link_col)
+	_text(Vector2(w - 82.0, 34), link_lbl, 11, link_col)
 
-	if recording:
-		draw_circle(Vector2(w - 454, 37), 5, RED)
-		_text(Vector2(w - 444, 42), "REC " + _format_rec(float(data.get("record_elapsed", 0.0))), 12, RED)
-	elif rth_active:
-		_text(Vector2(w - 454, 42), "RTH (" + str(data.get("rth_phase", "")) + ")", 12, AMBER)
-	elif flight_pause:
-		_text(Vector2(w - 454, 42), "PAUSE", 12, AMBER)
-	elif focus_locked:
-		_text(Vector2(w - 454, 42), "AF LOCK", 12, GREEN)
-
-	_text(Vector2(w - 360, 43), str(data.get("source", "")) + " / " + mode_str, 15)
-	_text(Vector2(w - 360, 64), "GIMB %.0f° • FOTOS %d • CLIPS %d" % [gimbal_deg, int(data.get("photo_count", 0)), int(data.get("clips_count", 0))], 11, MUTED)
-	draw_circle(Vector2(w - 196, 37), 5, link_color)
-	_text(Vector2(w - 184, 42), link, 13, link_color)
-	_text(Vector2(w - 184, 64), "ARMADO" if armed else ("HOLD" if airborne else "DESARMADO"), 12, GREEN if armed else AMBER)
-
-	# Flight telemetry card
-	_panel(Rect2(16, 96, 276, 167))
-	_metric(Vector2(32, 120), "ALTITUDE LOCAL", "%.1f" % float(data.get("alt", 0)), "m  /  referência local")
-	_metric(Vector2(162, 120), "VELOCIDADE", "%.1f" % float(data.get("speed", 0)), "m/s")
-	draw_line(Vector2(32, 178), Vector2(274, 178), Color("324b5c"))
-	_metric(Vector2(32, 198), "DISTÂNCIA HOME", "%.1f" % float(data.get("distance", 0)), "m")
-	_metric(Vector2(162, 198), "RUMO LOCAL", "%03d°" % int(data.get("heading", 0)), "0 = -Z")
-
-	# Mission goal strip under telemetry card
-	var goal := str(data.get("mission_goal", ""))
-	if ac_online:
-		var card_col := _academy_color(ac_mode)
-		var header_meta := "ACADEMY · MODO %s" % ac_label
-		var ac_course := str(data.get("academy_course", ""))
-		var ac_student := str(data.get("academy_student", ""))
-		if not ac_course.is_empty():
-			header_meta += " • " + ac_course
-		if not ac_student.is_empty():
-			header_meta += " (" + ac_student + ")"
-		_panel(Rect2(16, 268, 340, 66), card_col)
-		_text(Vector2(26, 285), header_meta, 11, card_col, 320)
-		_text(Vector2(26, 303), str(data.get("academy_mission_title", "")), 12, INK, 320)
-		_text(Vector2(26, 321), goal, 11, CYAN, 320)
-	elif not goal.is_empty():
-		_panel(Rect2(16, 270, 310, 36))
-		_text(Vector2(26, 293), goal, 11, CYAN, 290)
-
-	var center := Vector2(w / 2, 112)
-	var heading: float = data.get("heading", 0.0)
-	_panel(Rect2(center.x - 142, 94, 284, 40))
-	for i in range(-2, 3):
-		var x := center.x + i * 55.0
-		var angle := int(posmod(int(heading / 15.0) * 15 + i * 15, 360))
-		_text(Vector2(x - 13, 120), "%03d" % angle, 12, MUTED)
-	draw_line(center + Vector2(0, -15), center + Vector2(0, -5), CYAN, 2)
-
+	# FPV reticle
 	if str(data.get("camera", "")) == "FPV":
-		var cross := Vector2(w / 2, h / 2)
-		draw_line(cross - Vector2(24, 0), cross - Vector2(5, 0), INK, 1.5)
-		draw_line(cross + Vector2(5, 0), cross + Vector2(24, 0), INK, 1.5)
-		draw_line(cross - Vector2(0, 12), cross + Vector2(0, 12), INK, 1.0)
+		var cross := Vector2(w * 0.5, h * 0.5)
+		draw_line(cross - Vector2(22, 0), cross - Vector2(5, 0), Color(1, 1, 1, 0.8), 1.5)
+		draw_line(cross + Vector2(5, 0), cross + Vector2(22, 0), Color(1, 1, 1, 0.8), 1.5)
+		draw_line(cross - Vector2(0, 10), cross + Vector2(0, 10), Color(1, 1, 1, 0.8), 1.0)
 
-	# Proximity sensor arcs
+	# Proximity arcs
 	var prox_dict: Dictionary = data.get("prox", {})
 	if not prox_dict.is_empty():
 		_draw_proximity_arcs(w, h, prox_dict)
 
-	# Gimbal pitch vertical scale
-	var g_x := 36.0
-	var g_top := maxf(h * 0.48, 366.0) if ac_online else h * 0.48
-	var g_height := 118.0
-	_panel(Rect2(16, g_top - 22, 68, g_height + 42))
-	_text(Vector2(24, g_top - 4), "GIMB", 10, CYAN)
-	draw_line(Vector2(g_x, g_top + 6), Vector2(g_x, g_top + g_height), Color("4b697b"), 2.0)
-	var g_ratio := clampf((30.0 - gimbal_deg) / 120.0, 0.0, 1.0)
-	var g_y := g_top + 6.0 + g_ratio * (g_height - 6.0)
-	draw_circle(Vector2(g_x, g_y), 5.0, CYAN)
-	_text(Vector2(g_x + 10, g_y + 4), "%+.0f°" % gimbal_deg, 11, INK)
+	# Game HUD (Scoreboard + Waypoint + Popups)
+	if show_game_hud:
+		_draw_game_waypoint(w, h, g_hud)
+		_draw_game_scoreboard(w, g_hud)
+		_draw_game_popups(w, g_hud)
 
-	# Bottom-left Attitude / Home Radar
-	_draw_radar(Vector2(76.0, h - 134.0), 46.0)
-
-	# Operational Alerts / Warnings
+	# Operational warnings & toasts (centered below top bar / game scoreboard)
 	var warn_msg := ""
 	var warn_col := AMBER
 	var smart_cd := float(data.get("smart_rth_countdown", -1.0))
 	if bool(data.get("critical_autoland", false)):
-		warn_msg = "BATERIA CRÍTICA <= 10% • POUSO AUTOMÁTICO EM CURSO (MOVA STICKS PARA DESVIAR)"
+		warn_msg = "BATERIA CRÍTICA <= 10% • POUSO AUTOMÁTICO (MOVA STICKS PARA DESVIAR)"
 		warn_col = RED
 	elif sig_pct <= 0.5:
 		warn_msg = "PERDA DE SINAL O4 • FAILSAFE EXECUTANDO"
 		warn_col = RED
 	elif smart_cd > 0.0:
-		warn_msg = "SMART RTH EM %.0fs • BATERIA BAIXA (PRESSIONE H OU P PARA CANCELAR)" % ceilf(smart_cd)
+		warn_msg = "SMART RTH EM %.0fs • BATERIA BAIXA (H OU P PARA CANCELAR)" % ceilf(smart_cd)
 		warn_col = AMBER
 	elif bool(data.get("rth_low_warning", false)):
-		warn_msg = "ATENÇÃO RTH: ALTITUDE RTH (%.0fm) MENOR QUE OBSTÁCULO (%.0fm)" % [float(data.get("rth_altitude_m", 20.0)), float(data.get("rth_obstacle_h", 14.0))]
+		warn_msg = "ATENÇÃO RTH: ALTITUDE (%.0fm) MENOR QUE OBSTÁCULO (%.0fm)" % [float(data.get("rth_altitude_m", 20.0)), float(data.get("rth_obstacle_h", 14.0))]
 		warn_col = RED
+	elif bool(data.get("tree_avoiding", false)):
+		warn_msg = "EVITANDO ÁRVORE • AFASTANDO DRONE (%s)" % str(data.get("tree_avoid_name", "ÁRVORE"))
+		warn_col = AMBER
 	elif bool(data.get("apas_braking", false)):
 		warn_msg = "APAS ATIVO • FREIO ANTI-COLISÃO (%s)" % str(prox_dict.get("nearest_name", "OBSTÁCULO"))
 		warn_col = AMBER
 	elif bool(data.get("high_wind_warning", false)):
-		warn_msg = "ALERTA DE VENTO FORTE (%.1f m/s) • RESERVA RTH %.0f%%" % [float(data.get("wind_speed_ms", 0.0)), float(data.get("rth_reserve_pct", 18.0))]
+		warn_msg = "VENTO FORTE (%.1f m/s) • RESERVA RTH %.0f%%" % [wspd, float(data.get("rth_reserve_pct", 18.0))]
 		warn_col = AMBER
 
-	var g_hud: Dictionary = data.get("game", {})
-	var game_active := bool(g_hud.get("active", false))
-	var game_modal_open := bool(data.get("game_modal_open", false))
-	var show_game_hud := game_active and not game_modal_open
-	if show_game_hud:
-		_draw_game_waypoint(w, h, g_hud)
-		_draw_game_scoreboard(w, g_hud)
-		_draw_game_popups(w, g_hud)
-		if str(g_hud.get("phase", "")) == "PLAYING" and not bool(g_hud.get("started", false)) and not bool(g_hud.get("finished", false)):
-			var prompt := "PRONTO, %s! ARME (ESPAÇO / CSC) E DECOLE PARA INICIAR" % str(g_hud.get("player_name", "PILOTO"))
-			_panel(Rect2(w / 2 - 255, h - 144, 510, 30), CYAN)
-			_text(Vector2(w / 2 - 240, h - 124), prompt, 12, CYAN, 480)
-
-	var alert_y := 214.0 if show_game_hud else 144.0
+	var alert_y := 114.0 if show_game_hud else 58.0
 	if not warn_msg.is_empty():
-		_panel(Rect2(w / 2 - 280, alert_y, 560, 30), warn_col)
-		_text(Vector2(w / 2 - 266, alert_y + 20.0), warn_msg, 12, warn_col, 532)
+		_panel(Rect2(w * 0.5 - 260, alert_y, 520, 28), warn_col, 0.90)
+		_text(Vector2(w * 0.5 - 246, alert_y + 19.0), warn_msg, 11, warn_col, 492)
 
-	var toast_y := 250.0 if show_game_hud else 180.0
 	var toast := str(data.get("toast", ""))
 	if not toast.is_empty():
-		_panel(Rect2(w / 2 - 195, toast_y, 390, 30), CYAN)
-		_text(Vector2(w / 2 - 180, toast_y + 20.0), toast, 12, CYAN, 360)
+		var toast_y := alert_y + (32.0 if not warn_msg.is_empty() else 0.0)
+		_panel(Rect2(w * 0.5 - 195, toast_y, 390, 28), CYAN, 0.88)
+		_text(Vector2(w * 0.5 - 180, toast_y + 19.0), toast, 11, CYAN, 360)
 
 	var cp_msg := str(data.get("copilot_callout", ""))
 	if not cp_msg.is_empty():
-		var cp_y := 286.0 if show_game_hud else 216.0
-		_panel(Rect2(w / 2 - 260, cp_y, 520, 32), CYAN)
-		_text(Vector2(w / 2 - 246, cp_y + 21.0), "CO-PILOT: " + cp_msg, 12, CYAN, 492)
+		var cp_y := alert_y + (64.0 if (not warn_msg.is_empty() and not toast.is_empty()) else (32.0 if (not warn_msg.is_empty() or not toast.is_empty()) else 0.0))
+		_panel(Rect2(w * 0.5 - 250, cp_y, 500, 28), CYAN, 0.90)
+		_text(Vector2(w * 0.5 - 236, cp_y + 19.0), "CO-PILOT: " + cp_msg, 11, CYAN, 472)
 
-	var message := "CONTROLE ATIVO" if armed else ("HOLD • centralize e rearme" if airborne else "ESPAÇO ou CSC • armar com sticks neutros")
-	if rth_active:
-		message = "RTH (%s) • mova os sticks ou pressione H/P para retomar controle" % str(data.get("rth_phase", ""))
-	elif flight_pause:
-		message = "FLIGHT PAUSE • freio ativo (P ou mova sticks para retomar)"
-	elif str(data.get("source", "")) == "RC2" and not live:
-		message = "RC 2 sem amostra válida • verifique a bridge e o modo full"
-	elif not str(data.get("debrief", "")).is_empty() and not airborne:
-		message = str(data.get("debrief", ""))
-	_panel(Rect2(w / 2 - 270, h - 104, 540, 36))
-	_text(Vector2(w / 2 - 254, h - 81), message, 13, GREEN if armed and not rth_active and not flight_pause else AMBER, 508)
+	# Bottom-left Tactical Minimap + Compact Telemetry + Status Pill
+	var bottom_pad := 48.0 if details else 0.0
+	if not game_modal_open:
+		_draw_minimap(Rect2(16, h - 182 - bottom_pad, 166, 166))
 
+		var telem_rect := Rect2(194, h - 54 - bottom_pad, 488, 38)
+		_panel(telem_rect, Color("2b4354"), 0.86)
+		var alt_v := float(data.get("alt", 0.0))
+		var dst_v := float(data.get("distance", 0.0))
+		var spd_v := float(data.get("speed", 0.0))
+		var hdg_v := int(data.get("heading", 0.0))
+		_text(
+			Vector2(208, telem_rect.position.y + 24.0),
+			"ALT %.1fm   DIST %.1fm   VEL %.1f m/s   RUMO %03d°   GIMB %+.0f°   ZOOM %.1fx" % [alt_v, dst_v, spd_v, hdg_v, gimbal_deg, zoom_factor],
+			11,
+			INK,
+			462.0
+		)
+
+		var msg := "CONTROLE ATIVO" if armed else ("HOLD • centralize e rearme" if airborne else "ESPAÇO ou CSC • armar com sticks neutros")
+		if show_game_hud and str(g_hud.get("phase", "")) == "PLAYING" and not bool(g_hud.get("started", false)) and not bool(g_hud.get("finished", false)):
+			msg = "PRONTO, %s! ARME (ESPAÇO / CSC) E DECOLE" % str(g_hud.get("player_name", "PILOTO"))
+		elif rth_active:
+			msg = "RTH (%s) • mova sticks ou H/P para retomar" % str(data.get("rth_phase", ""))
+		elif flight_pause:
+			msg = "FLIGHT PAUSE • freio ativo (P ou mova sticks)"
+		elif src_str == "RC2" and not live:
+			msg = "RC 2 sem amostra válida • verifique a bridge"
+		elif not str(data.get("debrief", "")).is_empty() and not airborne:
+			msg = str(data.get("debrief", ""))
+		var status_rect := Rect2(194, h - 90 - bottom_pad, 488, 28)
+		_panel(status_rect, GREEN if (armed and not rth_active and not flight_pause) else Color("2b4354"), 0.84)
+		_text(Vector2(208, status_rect.position.y + 19.0), msg, 11, GREEN if (armed and not rth_active and not flight_pause) else AMBER, 462.0)
+
+	# Optional F1 Technical Diagnostics (RC 2 stick monitor & hotkey legend)
 	if details:
 		var trig_mode := str(data.get("dial_trigger_mode", "off"))
-		var box_h := 338.0 if trig_mode != "off" else 304.0
-		_panel(Rect2(w - 260, 96, 244, box_h))
-		_text(Vector2(w - 244, 120), "ENTRADA RC 2  /  " + str(data.get("stick_mode", "mode2")).to_upper(), 12, CYAN)
+		var box_h := 326.0 if trig_mode != "off" else 292.0
+		_panel(Rect2(w - 256, 56, 244, box_h))
+		_text(Vector2(w - 240, 78), "DIAGNÓSTICO RC 2  /  " + str(data.get("stick_mode", "mode2")).to_upper(), 11, CYAN)
 		var a: Vector4 = data.get("raw_axes", Vector4.ZERO) if live else Vector4.ZERO
-		_stick(Vector2(w - 193, 174), Vector2(a.w, a.z), "YAW / VERT", live)
-		_stick(Vector2(w - 85, 174), Vector2(a.x, a.y), "ROLL / PITCH", live)
+		_stick(Vector2(w - 189, 130), Vector2(a.w, a.z), "YAW / VERT", live)
+		_stick(Vector2(w - 83, 130), Vector2(a.x, a.y), "ROLL / PITCH", live)
 		var dials: Vector2 = data.get("dials", Vector2.ZERO)
-		_draw_dial_bar(Vector2(w - 244, 248), 96, dials.x, "DIAL L (GIMB)", live)
-		_draw_dial_bar(Vector2(w - 128, 248), 96, dials.y, "DIAL R (ZOOM)", live)
+		_draw_dial_bar(Vector2(w - 240, 202), 96, dials.x, "DIAL L (GIMB)", live)
+		_draw_dial_bar(Vector2(w - 126, 202), 96, dials.y, "DIAL R (ZOOM)", live)
 		var csc_prog := float(data.get("csc_progress", 0.0))
 		if csc_prog > 0.0:
-			_text(Vector2(w - 244, 278), "CSC ARMAR/DESARMAR: %d%%" % int(csc_prog * 100), 11, AMBER)
-		_text(Vector2(w - 244, 298), "C1: %s" % str(data.get("c1_action", "")), 11, MUTED, 212)
-		_text(Vector2(w - 244, 314), "C2: %s" % str(data.get("c2_action", "")), 11, MUTED, 212)
-		_text(Vector2(w - 244, 338), "Pacote: %s" % str(data.get("packet", -1)), 12, MUTED)
-		_text(Vector2(w - 244, 358), "Idade local: %s" % str(data.get("age", "—")), 12, MUTED)
-		_text(Vector2(w - 244, 378), "FPS: %s" % str(data.get("fps", 0)), 11, MUTED)
+			_text(Vector2(w - 240, 232), "CSC: %d%%" % int(csc_prog * 100), 11, AMBER)
+		_text(Vector2(w - 240, 252), "C1: %s" % str(data.get("c1_action", "")), 10, MUTED, 212)
+		_text(Vector2(w - 240, 268), "C2: %s" % str(data.get("c2_action", "")), 10, MUTED, 212)
+		_text(Vector2(w - 240, 290), "Pacote: %s  •  %s" % [str(data.get("packet", -1)), str(data.get("age", "—"))], 11, MUTED)
+		_text(Vector2(w - 240, 310), "FPS: %s" % str(data.get("fps", 0)), 10, MUTED)
 		if trig_mode != "off":
 			var prefix := "FLICK" if trig_mode == "flick" else "BTN"
-			_text(Vector2(w - 244, 402), "%s R+: Foto • R-: REC" % prefix, 11, CYAN, 212)
-			_text(Vector2(w - 244, 418), "%s L-: Home • L+: Pause" % prefix, 11, CYAN, 212)
+			_text(Vector2(w - 240, 334), "%s R+: Foto • R-: REC" % prefix, 10, CYAN, 212)
+			_text(Vector2(w - 240, 350), "%s L-: Home • L+: Pause" % prefix, 10, CYAN, 212)
 
-	_panel(Rect2(16, h - 56, w - 32, 40))
-	_text(
-		Vector2(28, h - 31),
-		"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  R Reset  F4 Game  F5 Hall  F1 Diag",
-		11,
-		INK,
-		w - 56
-	)
+		_panel(Rect2(16, h - 52, w - 32, 38))
+		_text(
+			Vector2(26, h - 28),
+			"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  F6 Áudio  F4 Game  F5 Hall  F1 Ocultar Diag",
+			10,
+			INK,
+			w - 52
+		)

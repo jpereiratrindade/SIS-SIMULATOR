@@ -83,6 +83,8 @@ var _last_copilot_seq := -1
 var copilot_callout := ""
 var copilot_callout_timer := 0.0
 var local_game_mode := false
+var audio_out_pref := "hdmi"
+var _flight_trail: Array[Vector2] = []
 
 func _ready() -> void:
 	add_child(rc)
@@ -128,8 +130,10 @@ func _ready() -> void:
 	_build_hud()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		call_deferred("_smoke_test")
-	elif "--game" in OS.get_cmdline_user_args():
-		call_deferred("_enter_game_mode", false)
+	else:
+		sfx.configure_output(audio_out_pref)
+		if "--game" in OS.get_cmdline_user_args():
+			call_deferred("_enter_game_mode", false)
 
 func _smoke_test() -> void:
 	if visuals.rotors.size() != 4 or not is_instance_valid(hud) or not is_instance_valid(visuals.gimbal_pivot) or not is_instance_valid(touch_ui):
@@ -207,6 +211,33 @@ func _smoke_test() -> void:
 		push_error("FLIGHT_AUDIO_FAILED")
 		get_tree().quit(10)
 		return
+	sfx.update_flight(true, true, 6.0, 4.0, 1, 2.0, 3.0)
+	sfx.play_event("audio_test")
+	if sfx.output_device_label.is_empty():
+		push_error("FLIGHT_AUDIO_OUT_FAILED")
+		get_tree().quit(20)
+		return
+	if hud.details:
+		push_error("FLIGHT_HUD_DEFAULT_DETAILS_FAILED")
+		get_tree().quit(21)
+		return
+	var test_tree_pos := Vector3.ZERO
+	for obs in ops.obstacles:
+		if str(obs.get("kind", "")) == "tree":
+			var tc: Vector3 = obs.get("center", Vector3.ZERO)
+			test_tree_pos = Vector3(tc.x + 0.5, 2.0, tc.z + 0.2)
+			break
+	var tree_av := ops.apply_tree_avoidance(test_tree_pos, Vector3.ZERO, 1)
+	if not bool(tree_av.get("avoiding", false)) or Vector2(tree_av["vel"].x, tree_av["vel"].z).length() < 0.5:
+		push_error("FLIGHT_TREE_AVOIDANCE_FAILED")
+		get_tree().quit(22)
+		return
+	ops.configure_wind("ALEATORIO", 3)
+	ops.step_wind(0.5, Vector3(5.0, 10.0, -15.0))
+	if not ops.wind_random_enabled or ops.gust_mode != 3:
+		push_error("FLIGHT_RANDOM_WIND_FAILED")
+		get_tree().quit(23)
+		return
 	if not is_instance_valid(game_ui) or GameAvatars.get_all().size() != 6:
 		push_error("FLIGHT_GAME_ARCADE_UI_FAILED")
 		get_tree().quit(11)
@@ -218,8 +249,10 @@ func _smoke_test() -> void:
 	game.set_active(true, 120.0)
 	game.select_avatar("valkyrie")
 	game.set_player_name("PILOTO SMOKE")
+	game.set_wind_config("ALEATORIO", 3)
 	game.start_run(120.0)
-	if game.phase != "PLAYING" or game.avatar_id != "valkyrie" or game.player_name != "PILOTO SMOKE":
+	var g_snap_smoke := game.get_snapshot(Vector3.ZERO, Vector3.ZERO)
+	if game.phase != "PLAYING" or game.avatar_id != "valkyrie" or game.player_name != "PILOTO SMOKE" or str(g_snap_smoke.get("wind_profile", "")) != "ALEATORIO" or int(g_snap_smoke.get("gust_mode", -1)) != 3:
 		push_error("FLIGHT_GAME_ARCADE_START_FAILED")
 		get_tree().quit(12)
 		return
@@ -324,6 +357,8 @@ func _load_args() -> bool:
 				if child is MeshInstance3D and child != imported:
 					child.hide()
 			scene_name = path.get_file() + " (visual; sem colisão)"
+		elif arg.begins_with("--audio-out="):
+			audio_out_pref = arg.trim_prefix("--audio-out=").strip_edges().to_lower()
 
 	return true
 
@@ -339,6 +374,8 @@ func _build_hud() -> void:
 	game_ui.avatar_selected.connect(_on_game_avatar_selected)
 	game_ui.player_name_changed.connect(_on_game_player_name_changed)
 	game_ui.time_limit_selected.connect(_on_game_time_limit_selected)
+	game_ui.wind_profile_selected.connect(_on_game_wind_profile_selected)
+	game_ui.gust_mode_selected.connect(_on_game_gust_mode_selected)
 	game_ui.hall_reset_requested.connect(_on_game_hall_reset)
 	game_ui.menu_toggled.connect(_on_game_menu_toggled)
 	game_ui.hall_toggled.connect(_on_game_hall_toggled)
@@ -393,10 +430,10 @@ func _start_game_run(limit_s: float = -1.0) -> void:
 	last_view = -1
 	visuals.set_home_marker(home_pos)
 	ops.reset_session()
-	ops.wind_level = 1
-	ops.wind_dir_deg = 60.0
+	ops.configure_wind(game.wind_profile, game.gust_mode)
 	ops.gnss_enabled = true
 	ops.apas_enabled = true
+	_flight_trail.clear()
 	ops.mission_goal = "GAME: Passe pelos 5 anéis, faça até 4 fotos (K) e pouse no Home Pad!"
 	game_ui.close_hall()
 	game.start_run(limit_s)
@@ -423,6 +460,16 @@ func _on_game_player_name_changed(new_name: String) -> void:
 
 func _on_game_time_limit_selected(limit_s: float) -> void:
 	game.set_time_limit(limit_s)
+	sfx.play_event("ui_select")
+
+func _on_game_wind_profile_selected(profile: String) -> void:
+	game.set_wind_config(profile, game.gust_mode)
+	ops.configure_wind(game.wind_profile, game.gust_mode)
+	sfx.play_event("ui_select")
+
+func _on_game_gust_mode_selected(g_mode: int) -> void:
+	game.set_wind_config(game.wind_profile, g_mode)
+	ops.configure_wind(game.wind_profile, game.gust_mode)
 	sfx.play_event("ui_select")
 
 func _on_game_hall_reset() -> void:
@@ -464,8 +511,12 @@ func _on_touch_action(action_name: String) -> void:
 			var idx := OpsSystems.SCENARIO_ORDER.find(ops.scenario)
 			_apply_scenario(OpsSystems.SCENARIO_ORDER[(idx + 1) % OpsSystems.SCENARIO_ORDER.size()])
 		"cycle_wind":
-			ops.wind_level = (ops.wind_level + 1) % OpsSystems.WIND_SPEEDS.size()
-			_toast("VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
+			var w_idx := OpsSystems.WIND_PROFILES.find(ops.wind_profile)
+			var nxt_prof: String = OpsSystems.WIND_PROFILES[(w_idx + 1) % OpsSystems.WIND_PROFILES.size()]
+			ops.configure_wind(nxt_prof)
+			if game.active:
+				game.set_wind_config(ops.wind_profile, ops.gust_mode)
+			_toast("VENTO: %s" % ops.get_wind_profile_label())
 		"toggle_gnss":
 			ops.gnss_enabled = not ops.gnss_enabled
 			_toast("GNSS ATIVO" if ops.gnss_enabled else "MODO ATTI (SEM GNSS)")
@@ -631,12 +682,14 @@ func _reset_drone() -> void:
 	heading = 0.0
 	last_view = -1
 	ops.reset_session()
+	_flight_trail.clear()
 	if game.active:
 		game.start_run()
 	_toast("DRONE REINICIADO NO HOME PAD")
 
 func _apply_scenario(scen_name: String) -> void:
 	var cfg := ops.apply_scenario(scen_name, floor_y)
+	_flight_trail.clear()
 	velocity = Vector3.ZERO
 	flight_pause = false
 	rth_active = false
@@ -698,6 +751,9 @@ func _execute_action(action: String, dry_run: bool = false) -> void:
 			_toast("ZOOM 1.0x")
 		"toggle_sound":
 			_toast("SOM MUDO" if sfx.toggle_mute() else "SOM ATIVADO")
+		"cycle_audio_out":
+			var out_lbl := sfx.cycle_output_device()
+			_toast("SAÍDA DE ÁUDIO: " + out_lbl)
 
 func _sync_bridge_rc2() -> void:
 	if not rc.bridge_online or rc.rc2.is_empty():
@@ -816,8 +872,9 @@ func _sync_bridge_rc2() -> void:
 
 	if int(rc2.get("wind_seq", 0)) != int(_seen_seqs.get("wind_seq", 0)):
 		_seen_seqs["wind_seq"] = int(rc2.get("wind_seq", 0))
-		ops.wind_level = clampi(int(rc2.get("wind_level", 0)), 0, 3)
+		var wl := clampi(int(rc2.get("wind_level", 0)), 0, 3)
 		ops.wind_dir_deg = float(rc2.get("wind_dir_deg", 45.0))
+		ops.configure_wind(OpsSystems.WIND_PROFILES[wl])
 		_toast("VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
 
 	if int(rc2.get("gnss_seq", 0)) != int(_seen_seqs.get("gnss_seq", 0)):
@@ -986,6 +1043,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			ops.signal_loss_timer = 6.0
 			_toast("SIMULAÇÃO: PERDA DE SINAL O4!")
 		KEY_L: _execute_action("toggle_sound")
+		KEY_F6: _execute_action("cycle_audio_out")
 		KEY_R: _reset_drone()
 		KEY_ESCAPE:
 			if game.active:
@@ -1062,6 +1120,8 @@ func _physics_process(dt: float) -> void:
 	var alt_now := drone.position.y - floor_y
 	var prox := ops.sample_proximity(drone.position, heading)
 	var apas_braking := false
+	var tree_avoiding := false
+	var tree_avoid_name := ""
 	var a := Vector4.ZERO
 
 	if not modal_open:
@@ -1069,13 +1129,18 @@ func _physics_process(dt: float) -> void:
 			record_elapsed += dt
 			ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.004 * dt)
 
-		ops.step_wind(dt)
+		ops.step_wind(dt, drone.position)
 		visuals.update_windsock(ops.current_wind)
 
 		if airborne:
 			ops.flight_time_s += dt
 			ops.max_alt_m = maxf(ops.max_alt_m, alt_now)
 			ops.max_dist_m = maxf(ops.max_dist_m, dist_home)
+			var xz := Vector2(drone.position.x, drone.position.z)
+			if _flight_trail.is_empty() or _flight_trail[_flight_trail.size() - 1].distance_to(xz) >= 1.2:
+				_flight_trail.append(xz)
+				if _flight_trail.size() > 90:
+					_flight_trail.remove_at(0)
 
 		var bat_ev := ops.step_battery(dt, armed, airborne, velocity, mode, ops.wind_speed_ms, dist_home)
 		if bat_ev == "TRIGGER_SMART_RTH":
@@ -1225,6 +1290,10 @@ func _physics_process(dt: float) -> void:
 			var apas_res := ops.apply_apas_brake(drone.position, target, mode)
 			target = apas_res.get("vel", target)
 			apas_braking = bool(apas_res.get("braking", false))
+			var tree_res := ops.apply_tree_avoidance(drone.position, target, mode)
+			target = tree_res.get("vel", target)
+			tree_avoiding = bool(tree_res.get("avoiding", false))
+			tree_avoid_name = str(tree_res.get("tree_name", ""))
 
 		var was_airborne := airborne
 		var prev_vel_y := velocity.y
@@ -1321,6 +1390,7 @@ func _physics_process(dt: float) -> void:
 		"toast": status_toast,
 		"copilot_callout": copilot_callout,
 		"sound_muted": sfx.muted,
+		"audio_output": sfx.output_device_label,
 		"stick_mode": stick_mode,
 		"dial_trigger_mode": dial_trigger_mode,
 		"c1_action": c1_action,
@@ -1332,17 +1402,28 @@ func _physics_process(dt: float) -> void:
 		"smart_rth_countdown": ops.smart_rth_countdown,
 		"critical_autoland": ops.critical_autoland,
 		"wind_level": ops.wind_level,
-		"wind_label": OpsSystems.WIND_LABELS[ops.wind_level],
+		"wind_label": ops.get_wind_profile_label(),
+		"wind_profile": ops.get_wind_profile_label(),
 		"wind_speed_ms": ops.wind_speed_ms,
 		"wind_dir_deg": ops.wind_dir_deg,
+		"gust_active": ops.gust_active,
+		"gust_mode": ops.gust_mode,
 		"high_wind_warning": ops.high_wind_warning,
 		"gnss_enabled": ops.gnss_enabled,
 		"satellites": ops.satellites,
 		"signal_pct": ops.signal_pct,
 		"apas_enabled": ops.apas_enabled,
 		"apas_braking": apas_braking,
+		"tree_avoiding": tree_avoiding,
+		"tree_avoid_name": tree_avoid_name,
 		"prox": prox,
+		"obstacles": ops.obstacles,
+		"flight_trail": _flight_trail,
+		"game_checkpoints": GameMode.CHECKPOINTS,
+		"drone_pos_xz": Vector2(drone.position.x, drone.position.z),
+		"home_pos_xz": Vector2(home_pos.x, home_pos.z),
 		"drone_rel": Vector2(drone.position.x - home_pos.x, drone.position.z - home_pos.z),
+		"hud_details": hud.details,
 		"scenario": ops.scenario,
 		"mission_goal": ops.mission_goal,
 		"debrief": ops.debrief_text,
@@ -1356,7 +1437,7 @@ func _physics_process(dt: float) -> void:
 		"game": g_snap,
 		"game_modal_open": modal_open,
 	}
-	sfx.update_flight((armed or airborne) and not modal_open, airborne, velocity.length(), ops.wind_speed_ms, mode)
+	sfx.update_flight((armed or airborne) and not modal_open, airborne, velocity.length(), ops.wind_speed_ms, mode, velocity.y, camera.position.distance_to(drone.position))
 	sfx.update_alerts(dt, rth_active, ops.smart_rth_countdown > 0.0, ops.critical_autoland or ops.signal_pct <= 0.5)
 	academy.send_telemetry(dt, {
 		"pos_x": drone.position.x,

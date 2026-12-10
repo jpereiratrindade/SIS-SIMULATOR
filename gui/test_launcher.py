@@ -62,6 +62,7 @@ exit 0
             "--no-academy",
             "--academy-port",
             "--academy-root",
+            "--audio-out",
             "--no-flight",
             "--no-bridge",
             "--scene",
@@ -264,11 +265,13 @@ exit 0
                 check=False,
             )
             self.assertEqual(proc_game.returncode, 0, proc_game.stderr)
-            self.assertIn("--game", args_out.read_text(encoding="utf-8").splitlines())
+            recorded_game = args_out.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--game", recorded_game)
+            self.assertIn("--audio-out=hdmi", recorded_game)
 
             args_out.unlink()
             proc_free = subprocess.run(
-                [str(LAUNCHER), "--no-bridge", "--no-academy", "--no-web", "--free"],
+                [str(LAUNCHER), "--no-bridge", "--no-academy", "--no-web", "--free", "--audio-out", "default"],
                 cwd=str(tmp_path),
                 env=env,
                 capture_output=True,
@@ -276,7 +279,9 @@ exit 0
                 check=False,
             )
             self.assertEqual(proc_free.returncode, 0, proc_free.stderr)
-            self.assertNotIn("--game", args_out.read_text(encoding="utf-8").splitlines())
+            recorded_free = args_out.read_text(encoding="utf-8").splitlines()
+            self.assertNotIn("--game", recorded_free)
+            self.assertIn("--audio-out=default", recorded_free)
 
     def test_starts_and_stops_owned_academy_and_reuses_external(self):
         with tempfile.TemporaryDirectory() as tmp:

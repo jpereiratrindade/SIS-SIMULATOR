@@ -25,6 +25,8 @@ RUN_FLIGHT=1
 RUN_BRIDGE=1
 RUN_ACADEMY=1
 START_GAME=1
+AUDIO_OUT="${SIS_AUDIO_OUT:-hdmi}"
+IS_SMOKE_TEST=0
 DEBUG=0
 CALIBRATE=0
 PROBE=0
@@ -67,6 +69,7 @@ Opcoes:
       --academy-port PORTA  Porta HTTP do Academy (padrao: 8796)
       --academy-root DIR    Diretorio que contem o pacote academy/
       --academy-mode MODO   Modo inicial do Academy (local, course, game, demo)
+      --audio-out MODO      Saida de audio do Flight Lab (hdmi padrao, default, ou trecho do sink)
       --no-flight           Executa apenas os servicos web/bridge (sem Godot)
       --bridge-only         Sinonimo de --no-flight
       --monitor             Sinonimo de --no-flight
@@ -163,6 +166,15 @@ while [[ $# -gt 0 ]]; do
       ;;
     --academy-mode=*)
       ACADEMY_MODE="${1#--academy-mode=}"
+      shift
+      ;;
+    --audio-out)
+      require_value "$1" "$#"
+      AUDIO_OUT="$2"
+      shift 2
+      ;;
+    --audio-out=*)
+      AUDIO_OUT="${1#--audio-out=}"
       shift
       ;;
     --no-flight|--bridge-only|--monitor)
@@ -293,6 +305,7 @@ done
 
 for farg in "${FLIGHT_ARGS[@]}"; do
   if [[ "$farg" == "--smoke-test" ]]; then
+    IS_SMOKE_TEST=1
     OPEN_WEB=0
     RUN_ACADEMY=0
     START_GAME=0
@@ -482,6 +495,18 @@ probe_bridge() {
 
 probe_academy() {
   probe_http_json "$1" "$2" "/api/flight-state" "academy"
+}
+
+detect_pulse_sink() {
+  local pattern="$1"
+  if ! command -v pactl >/dev/null 2>&1; then
+    return 0
+  fi
+  local pat_low
+  pat_low="$(printf '%s' "$pattern" | tr '[:upper:]' '[:lower:]')"
+  pactl list short sinks 2>/dev/null | awk -v pat="$pat_low" '
+    index(tolower($2), pat) > 0 { print $2; exit }
+  ' || true
 }
 
 stop_managed_process() {
@@ -779,6 +804,30 @@ if [[ "$START_GAME" -eq 1 ]]; then
   done
   if [[ "$has_game_arg" -eq 0 ]]; then
     FLIGHT_ARGS=("--game" "${FLIGHT_ARGS[@]}")
+  fi
+fi
+
+if [[ "$IS_SMOKE_TEST" -eq 0 ]]; then
+  has_audio_arg=0
+  for farg in "${FLIGHT_ARGS[@]}"; do
+    if [[ "$farg" == --audio-out=* ]]; then
+      has_audio_arg=1
+      break
+    fi
+  done
+  if [[ "$has_audio_arg" -eq 0 ]]; then
+    FLIGHT_ARGS=("--audio-out=${AUDIO_OUT}" "${FLIGHT_ARGS[@]}")
+  fi
+
+  audio_low="$(printf '%s' "$AUDIO_OUT" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$audio_low" != "default" && -z "${PULSE_SINK:-}" ]]; then
+    detected_sink="$(detect_pulse_sink "$audio_low")"
+    if [[ -n "$detected_sink" ]]; then
+      export PULSE_SINK="$detected_sink"
+      echo "Audio Flight Lab -> ${AUDIO_OUT} (${detected_sink})"
+    elif [[ "$audio_low" == "hdmi" ]]; then
+      echo "Aviso: nenhuma saida HDMI encontrada no PulseAudio/PipeWire; usando audio padrao."
+    fi
   fi
 fi
 

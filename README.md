@@ -41,6 +41,7 @@ Opções úteis do `sis-simulator`:
 - `--game` / `--free` (`--no-game`): inicia o Flight Lab direto no Modo Game (padrão) ou em Voo Livre
 - `--academy` / `--no-academy`: inicia/reutiliza (padrão) ou desativa o portal Academy (`:8796`)
 - `--academy-port PORTA` / `--academy-root DIR` / `--academy-mode MODO`: configura porta, diretório do pacote `academy/` e modo inicial (`local`, `course`, `game`, `demo`)
+- `--audio-out hdmi|default`: direciona o áudio do Flight Lab para a saída **HDMI** por padrão (`default` usa o dispositivo padrão do sistema)
 - `--no-flight` (sinônimos `--bridge-only`, `--monitor`): inicia apenas os serviços web/bridge sem abrir o Godot
 - `--no-bridge`: inicia apenas o simulador Godot (e o Academy, se ativo) sem bridge do RC 2
 - `--scene CAMINHO.glb`: carrega um cenário GLB no Flight Lab
@@ -109,7 +110,7 @@ O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a brid
   - `C`: câmera (`EXTERNA / FPV / VLOS / ORBITAL`) · `G`: gimbal `0° / -90°` · `[` / `]`: inclinar gimbal · `-` / `=`: zoom
   - `F`: travar foco AF · `K`: tirar foto · `V`: iniciar/parar filmagem · `I`: alternar intervalo de foto (`Única / 2s / 5s`)
   - `N`: próximo cenário de desafio · `B`: vento (`0 / 4 / 8 / 12 m/s`) · `T`: alternar GNSS/ATTI · `O`: alternar APAS · `X`: simular perda de sinal O4
-  - `F2` / `F3`: acionar `C1` / `C2` · `F4`: Modo Game / Escolher Avatar · `F5`: Hall de Pontuação · `F1`: diagnóstico HUD · `R`: reiniciar
+  - `F2` / `F3`: acionar `C1` / `C2` · `F4`: Modo Game / Escolher Avatar · `F5`: Hall de Pontuação · `F6`: alternar saída de áudio (`HDMI` / sistema) · `L`: som mudo · `F1`: diagnóstico HUD · `R`: reiniciar
 - **Desafios operacionais do dia a dia**:
   - 6 cenários práticos: `Livre`, `Inspeção & Foto` (Torre 14 m e postes/cabos aéreos), `Vento Forte + RTH` (12 m/s + rajadas), `Falha GNSS (ATTI)` (sem freio automático + deriva), `Bateria Crítica` (Smart RTH regressivo e pouso automático <= 10%) e `VLOS Nose-In` (comandos espelhados + radar Home).
   - Obstáculos com colisão real, sensores de proximidade/freio **APAS** (desligados no modo `SPORT`) e alerta de obstáculo mais alto que a altitude de RTH.

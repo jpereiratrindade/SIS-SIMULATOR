@@ -101,6 +101,7 @@ void fragment() {
 				box(self, Vector3(0.022, 0.022, 4.0), Vector3(-18, y, z - 2), wire)
 	obstacles.append({
 		"name": "Cerca Oeste",
+		"kind": "fence",
 		"type": "box",
 		"center": Vector3(-18.0, 0.65, -50.0),
 		"half_extents": Vector3(0.25, 0.65, 38.5),
@@ -119,10 +120,15 @@ void fragment() {
 		ellipsoid(self, Vector3(x + 0.7, height + 0.5, z), Vector3(2.1, 2.0, 2.4), leaf_light)
 		obstacles.append({
 			"name": "Árvore #%d" % (i + 1),
+			"kind": "tree",
 			"type": "cylinder",
 			"center": Vector3(x, 0.0, z),
-			"radius": 1.55,
-			"height": height + 1.4,
+			"radius": 1.65,
+			"canopy_radius": 2.35,
+			"trunk_radius": 0.28,
+			"canopy_bottom": maxf(0.85, height - 1.35),
+			"canopy_top": height + 1.55,
+			"height": height + 1.55,
 		})
 
 	# Torre de Inspeção (14 m) para treino de inspeção/foto e verificação de altitude RTH
@@ -135,6 +141,7 @@ void fragment() {
 	box(self, Vector3(0.24, 0.28, 0.24), Vector3(16.0, 14.32, -28.0), beacon)
 	obstacles.append({
 		"name": "Torre de Inspeção (14m)",
+		"kind": "tower",
 		"type": "cylinder",
 		"center": Vector3(16.0, 0.0, -28.0),
 		"radius": 0.95,
@@ -150,6 +157,7 @@ void fragment() {
 		box(self, Vector3(1.4, 0.12, 0.14), Vector3(14.0, 8.2, pz), steel)
 		obstacles.append({
 			"name": "Poste #%d" % (idx + 1),
+			"kind": "pole",
 			"type": "cylinder",
 			"center": Vector3(14.0, 0.0, pz),
 			"radius": 0.42,
@@ -159,6 +167,7 @@ void fragment() {
 	box(self, Vector3(0.05, 0.05, 48.0), Vector3(14.6, 8.2, -42.0), cable_mat)
 	obstacles.append({
 		"name": "Cabo Aéreo",
+		"kind": "cable",
 		"type": "box",
 		"center": Vector3(14.0, 8.2, -42.0),
 		"half_extents": Vector3(0.65, 0.45, 24.0),

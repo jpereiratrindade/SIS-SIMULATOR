@@ -8,6 +8,8 @@ signal resume_requested()
 signal avatar_selected(avatar_id: String)
 signal player_name_changed(new_name: String)
 signal time_limit_selected(limit_s: float)
+signal wind_profile_selected(profile: String)
+signal gust_mode_selected(g_mode: int)
 signal hall_reset_requested()
 signal menu_toggled()
 signal hall_toggled()
@@ -63,6 +65,8 @@ var _spot_title_lbl := Label.new()
 var _name_input := LineEdit.new()
 var _avatar_cards: Dictionary = {} # id -> {btn, portrait, accent}
 var _time_btns: Dictionary = {} # int(sec) -> Button
+var _wind_btns: Dictionary = {} # profile -> Button
+var _gust_btns: Dictionary = {} # int(mode) -> Button
 var _btn_play := Button.new()
 var _btn_continue := Button.new()
 var _lobby_hall_list := VBoxContainer.new()
@@ -269,7 +273,7 @@ func _build_lobby_panel() -> void:
 		var card_btn := Button.new()
 		card_btn.focus_mode = Control.FOCUS_NONE
 		card_btn.mouse_filter = Control.MOUSE_FILTER_STOP
-		card_btn.custom_minimum_size = Vector2(164, 72)
+		card_btn.custom_minimum_size = Vector2(164, 58)
 		_style_btn(card_btn, BG_CARD, Color("2e4a5d"), INK, 11, 1)
 		card_btn.pressed.connect(func() -> void:
 			avatar_selected.emit(av_id)
@@ -331,8 +335,47 @@ func _build_lobby_panel() -> void:
 		time_row.add_child(b_t)
 		_time_btns[sec] = b_t
 
+	# Wind profile presets
+	var wind_row := HBoxContainer.new()
+	wind_row.add_theme_constant_override("separation", 6)
+	left.add_child(wind_row)
+	wind_row.add_child(_make_lbl("VENTO:", 11, MUTED))
+	for wp_def in [
+		{"id": "CALMO", "label": "CALMO"},
+		{"id": "BRISA", "label": "BRISA"},
+		{"id": "MODERADO", "label": "MOD."},
+		{"id": "FORTE", "label": "FORTE"},
+		{"id": "ALEATORIO", "label": "ALEATÓRIO"},
+	]:
+		var wp_id := str(wp_def["id"])
+		var b_w := _make_btn(str(wp_def["label"]), Vector2(82, 26), BG_CARD, Color("324b5c"), INK, 10)
+		b_w.pressed.connect(func() -> void:
+			wind_profile_selected.emit(wp_id)
+		)
+		wind_row.add_child(b_w)
+		_wind_btns[wp_id] = b_w
+
+	# Gust presets
+	var gust_row := HBoxContainer.new()
+	gust_row.add_theme_constant_override("separation", 6)
+	left.add_child(gust_row)
+	gust_row.add_child(_make_lbl("RAJADAS:", 11, MUTED))
+	for gm_def in [
+		{"id": 0, "label": "OFF"},
+		{"id": 1, "label": "SUAVES"},
+		{"id": 2, "label": "FORTES"},
+		{"id": 3, "label": "ALEATÓRIAS"},
+	]:
+		var gm_id := int(gm_def["id"])
+		var b_g := _make_btn(str(gm_def["label"]), Vector2(100, 26), BG_CARD, Color("324b5c"), INK, 10)
+		b_g.pressed.connect(func() -> void:
+			gust_mode_selected.emit(gm_id)
+		)
+		gust_row.add_child(b_g)
+		_gust_btns[gm_id] = b_g
+
 	# Primary PLAY button
-	_btn_play = _make_btn("▶  JOGAR COM FALCON", Vector2(0, 48), Color("0e3a2f"), GREEN, Color.WHITE, 16)
+	_btn_play = _make_btn("▶  JOGAR COM FALCON", Vector2(0, 44), Color("0e3a2f"), GREEN, Color.WHITE, 16)
 	_btn_play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_play.pressed.connect(func() -> void:
 		blur_text_input()
@@ -582,8 +625,8 @@ func _layout() -> void:
 	if w < 800.0 or h < 450.0:
 		_hide_all_views()
 		return
-	var lw := minf(980.0, w - 40.0)
-	var lh := minf(560.0, h - 40.0)
+	var lw := minf(980.0, w - 36.0)
+	var lh := minf(620.0, h - 28.0)
 	_lobby_panel.position = Vector2((w - lw) * 0.5, (h - lh) * 0.5)
 	_lobby_panel.size = Vector2(lw, lh)
 
@@ -597,7 +640,7 @@ func _layout() -> void:
 	_results_panel.position = Vector2((w - rw) * 0.5, (h - rh) * 0.5)
 	_results_panel.size = Vector2(rw, rh)
 
-	_hud_strip.position = Vector2(w * 0.5 + 154.0, 98.0)
+	_hud_strip.position = Vector2(w * 0.5 + 228.0, 62.0)
 
 func _hide_all_views() -> void:
 	_backdrop.visible = false
@@ -823,9 +866,11 @@ func update_state(snap: Dictionary) -> void:
 	var out_str := str(g.get("outcome", ""))
 	var started_flag := bool(g.get("started", false))
 	var finished_flag := bool(g.get("finished", false))
+	var w_prof := str(g.get("wind_profile", "ALEATORIO"))
+	var g_mode := int(g.get("gust_mode", 3))
 
-	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s" % [
-		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag)
+	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d" % [
+		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode
 	]
 	if key == _last_render_key:
 		return
@@ -862,6 +907,18 @@ func update_state(snap: Dictionary) -> void:
 			var tb: Button = _time_btns[sec_key]
 			var active_t := int(roundf(limit_s)) == int(sec_key)
 			_style_btn(tb, Color("123244") if active_t else BG_CARD, CYAN if active_t else Color("324b5c"), CYAN if active_t else MUTED, 11, 2 if active_t else 1)
+
+		for wp_key in _wind_btns.keys():
+			var wb: Button = _wind_btns[wp_key]
+			var active_w := (str(wp_key) == w_prof)
+			var w_col := AMBER if str(wp_key) == "ALEATORIO" else CYAN
+			_style_btn(wb, Color("123244") if active_w else BG_CARD, w_col if active_w else Color("324b5c"), w_col if active_w else MUTED, 10, 2 if active_w else 1)
+
+		for gm_key in _gust_btns.keys():
+			var gb: Button = _gust_btns[gm_key]
+			var active_g := (int(gm_key) == g_mode)
+			var g_col := AMBER if int(gm_key) >= 2 else GREEN
+			_style_btn(gb, Color("123244") if active_g else BG_CARD, g_col if active_g else Color("324b5c"), g_col if active_g else MUTED, 10, 2 if active_g else 1)
 
 		_btn_play.text = "▶  JOGAR COM %s" % str(av["name"])
 		_style_btn(_btn_play, Color("0f3a30"), av_accent, Color.WHITE, 16, 2)
