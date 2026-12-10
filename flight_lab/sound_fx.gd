@@ -138,6 +138,11 @@ func _build_streams() -> void:
 	_fx_streams["copilot_radio"] = _make_tones([[1046.0, 0.06], [0.0, 0.03], [1318.0, 0.09]], "sine", 0.48)
 	_fx_streams["rth_beep"] = _make_tones([[880.0, 0.10]], "sine", 0.30)
 	_fx_streams["warn_beep"] = _make_tones([[1100.0, 0.08], [760.0, 0.10]], "sq", 0.28)
+	_fx_streams["ui_select"] = _make_tones([[660.0, 0.035], [880.0, 0.045]], "tri", 0.30)
+	_fx_streams["game_start"] = _make_tones([[523.0, 0.065], [659.0, 0.065], [784.0, 0.065], [1046.0, 0.16]], "tri", 0.48)
+	_fx_streams["countdown_tick"] = _make_tones([[988.0, 0.045]], "sq", 0.24)
+	_fx_streams["new_record"] = _make_tones([[523.0, 0.07], [659.0, 0.07], [784.0, 0.07], [1046.0, 0.08], [1318.0, 0.09], [1568.0, 0.24]], "tri", 0.52)
+	_fx_streams["timeout"] = _make_tones([[440.0, 0.10], [370.0, 0.10], [311.0, 0.11], [261.0, 0.22]], "tri", 0.42)
 
 func toggle_mute() -> bool:
 	muted = not muted

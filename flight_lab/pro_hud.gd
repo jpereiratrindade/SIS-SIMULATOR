@@ -1,5 +1,6 @@
 extends Control
 ## Display-only HUD: no flight commands or network requests.
+const GameAvatars = preload("res://game_avatars.gd")
 const INK := Color("e9f1f6")
 const MUTED := Color("a4b9c8")
 const CYAN := Color("59d9ef")
@@ -117,6 +118,126 @@ func _draw_proximity_arcs(w: float, h: float, prox: Dictionary) -> void:
 		var col := RED if d < 2.5 else AMBER
 		draw_arc(c, 92.0, float(item[1]), float(item[2]), 18, col, 3.5, true)
 		_text(c + item[3], "%.1fm" % d, 12, col)
+
+func _draw_game_scoreboard(w: float, g_hud: Dictionary) -> void:
+	var box := Rect2(w * 0.5 - 270.0, 138.0, 540.0, 68.0)
+	var av_id := str(g_hud.get("avatar_id", "falcon"))
+	var av := GameAvatars.get_by_id(av_id)
+	var av_col: Color = av["accent"]
+	var g_fin := bool(g_hud.get("finished", false))
+	_panel(box, AMBER if g_fin else av_col)
+
+	# Left: Avatar portrait + pilot name + streak badge
+	var av_center := Vector2(box.position.x + 32.0, box.position.y + 34.0)
+	GameAvatars.draw_avatar(self, av_center, 20.0, av_id, true)
+	_text(Vector2(box.position.x + 60.0, box.position.y + 24.0), str(g_hud.get("player_name", "PILOTO")), 12, INK, 110.0)
+	var streak := int(g_hud.get("streak", 0))
+	if streak >= 2:
+		_text(Vector2(box.position.x + 60.0, box.position.y + 41.0), "STREAK x%d" % streak, 11, AMBER, 110.0)
+	else:
+		_text(Vector2(box.position.x + 60.0, box.position.y + 41.0), str(av["name"]), 10, av_col, 110.0)
+	var photos_n := int(g_hud.get("photos_awarded", 0))
+	_text(Vector2(box.position.x + 60.0, box.position.y + 56.0), "FOTO %d/4" % photos_n, 10, MUTED, 110.0)
+
+	# Center: Arcade score + 5 ring progress dots + Home Pad indicator
+	var sc := int(g_hud.get("score", 0))
+	var cx := box.position.x + 190.0
+	_text(Vector2(cx, box.position.y + 23.0), "SCORE %05d" % sc, 18, Color("fbbf24") if g_fin else GREEN, 180.0)
+
+	var n_cp := int(g_hud.get("next_cp", 0))
+	var tot_cp := int(g_hud.get("total_cp", 5))
+	for i in range(tot_cp):
+		var rc := Vector2(cx + 8.0 + float(i) * 24.0, box.position.y + 39.0)
+		var dot_col := GREEN if i < n_cp else (AMBER if i == n_cp and not g_fin else Color("2c4557"))
+		if i < n_cp:
+			draw_circle(rc, 6.5, dot_col)
+		else:
+			draw_arc(rc, 6.5, 0.0, TAU, 16, dot_col, 2.0, true)
+			if i == n_cp and not g_fin:
+				draw_circle(rc, 2.8, AMBER)
+	# Home Pad marker after the 5 rings
+	var hc := Vector2(cx + 8.0 + float(tot_cp) * 24.0 + 4.0, box.position.y + 39.0)
+	var home_ready := n_cp >= tot_cp and not g_fin
+	draw_circle(hc, 7.5, Color("fbbf24") if home_ready else Color("172b39"))
+	draw_arc(hc, 7.5, 0.0, TAU, 16, AMBER if home_ready else Color("3b5769"), 1.5, true)
+	_text(hc + Vector2(-3.5, 3.5), "H", 9, Color("0a1720") if home_ready else MUTED)
+
+	var cp_msg := ""
+	if g_fin:
+		cp_msg = "MEDALHA %s" % str(g_hud.get("medal", "CONCLUÍDO"))
+	elif n_cp >= tot_cp:
+		cp_msg = "POUSE NO HOME PAD! (%.0fm)" % float(g_hud.get("next_cp_dist", 0.0))
+	else:
+		cp_msg = "ANEL %d/%d  •  %.0fm" % [n_cp + 1, tot_cp, float(g_hud.get("next_cp_dist", 0.0))]
+	_text(Vector2(cx, box.position.y + 59.0), cp_msg, 11, AMBER if home_ready else INK, 200.0)
+
+	# Right: Countdown timer + Best record comparison
+	var t_left := float(g_hud.get("time_left_s", 120.0))
+	var t_col := RED if t_left <= 15.0 else (AMBER if t_left <= 30.0 else INK)
+	var rx := box.position.x + 408.0
+	_text(Vector2(rx, box.position.y + 30.0), _format_rec(t_left), 24, t_col, 120.0)
+	var best_sc := int(g_hud.get("best_score", 0))
+	if sc > best_sc and sc > 0:
+		_text(Vector2(rx, box.position.y + 52.0), "★ RECORDE!", 11, Color("fbbf24"), 120.0)
+	else:
+		_text(Vector2(rx, box.position.y + 52.0), "REC %d" % best_sc, 11, MUTED, 120.0)
+
+func _draw_game_waypoint(w: float, h: float, g_hud: Dictionary) -> void:
+	if bool(g_hud.get("finished", false)) or not g_hud.has("target_screen_pos"):
+		return
+	var spos: Vector2 = g_hud.get("target_screen_pos", Vector2.ZERO)
+	var in_front := bool(g_hud.get("target_in_front", false))
+	var label := str(g_hud.get("target_label", ""))
+	var is_home := int(g_hud.get("next_cp", 0)) >= int(g_hud.get("total_cp", 5))
+	var col := Color("fbbf24") if is_home else CYAN
+	var pad := 44.0
+	var inside := in_front and spos.x >= pad and spos.x <= w - pad and spos.y >= 115.0 and spos.y <= h - 120.0
+	if inside:
+		var r := 12.0
+		var pts := PackedVector2Array([
+			spos + Vector2(0.0, -r),
+			spos + Vector2(r, 0.0),
+			spos + Vector2(0.0, r),
+			spos + Vector2(-r, 0.0),
+			spos + Vector2(0.0, -r),
+		])
+		draw_polyline(pts, col, 2.0, true)
+		draw_circle(spos, 2.5, col)
+		_text(spos + Vector2(15.0, 4.0), label, 11, col)
+	else:
+		var center := Vector2(w * 0.5, h * 0.5)
+		var dir := (spos - center)
+		if not in_front:
+			dir = -dir
+		if dir.length_squared() < 0.001:
+			dir = Vector2(0.0, -1.0)
+		dir = dir.normalized()
+		var edge := Vector2(
+			clampf(center.x + dir.x * (w * 0.45), pad, w - pad),
+			clampf(center.y + dir.y * (h * 0.40), 115.0, h - 125.0)
+		)
+		var perp := Vector2(-dir.y, dir.x)
+		var arrow := PackedVector2Array([
+			edge + dir * 12.0,
+			edge - dir * 6.0 + perp * 7.0,
+			edge - dir * 6.0 - perp * 7.0,
+		])
+		draw_colored_polygon(arrow, col)
+		_text(edge + Vector2(-36.0, 20.0), label, 10, col)
+
+func _draw_game_popups(w: float, g_hud: Dictionary) -> void:
+	var popups: Array = g_hud.get("popups", [])
+	for i in range(popups.size()):
+		var item: Variant = popups[i]
+		if not item is Dictionary:
+			continue
+		var age := float(item.get("age", 0.0))
+		var alpha := clampf(1.0 - (age / 1.8), 0.0, 1.0)
+		var col: Color = item.get("color", GREEN)
+		col.a = alpha
+		var txt := str(item.get("text", ""))
+		var y := 232.0 - age * 26.0 - float(popups.size() - 1 - i) * 18.0
+		_text(Vector2(w * 0.5 - 120.0, y), txt, 14, col, 240.0)
 
 func _draw() -> void:
 	if data.is_empty():
@@ -274,26 +395,23 @@ func _draw() -> void:
 
 	var g_hud: Dictionary = data.get("game", {})
 	var game_active := bool(g_hud.get("active", false))
-	if game_active:
-		var g_fin := bool(g_hud.get("finished", false))
-		var g_col := AMBER if g_fin else GREEN
-		var g_text := ""
-		if g_fin:
-			g_text = "GAME FINALIZADO  •  MEDALHA %s  •  %d PTS (R p/ jogar novamente)" % [str(g_hud.get("medal", "CONCLUÍDO")), int(g_hud.get("score", 0))]
-		else:
-			var n_cp := int(g_hud.get("next_cp", 0))
-			var tot_cp := int(g_hud.get("total_cp", 5))
-			var cp_label := "VOLTE AO HOME PAD!" if n_cp >= tot_cp else "CP %d/%d (%.0fm)" % [n_cp, tot_cp, float(g_hud.get("next_cp_dist", 0.0))]
-			g_text = "GAME  •  SCORE %d  •  %s  •  %s" % [int(g_hud.get("score", 0)), cp_label, _format_rec(float(g_hud.get("time_left_s", 120.0)))]
-		_panel(Rect2(w / 2 - 225, 140, 450, 32), g_col)
-		_text(Vector2(w / 2 - 210, 161), g_text, 12, g_col, 420)
+	var game_modal_open := bool(data.get("game_modal_open", false))
+	var show_game_hud := game_active and not game_modal_open
+	if show_game_hud:
+		_draw_game_waypoint(w, h, g_hud)
+		_draw_game_scoreboard(w, g_hud)
+		_draw_game_popups(w, g_hud)
+		if str(g_hud.get("phase", "")) == "PLAYING" and not bool(g_hud.get("started", false)) and not bool(g_hud.get("finished", false)):
+			var prompt := "PRONTO, %s! ARME (ESPAÇO / CSC) E DECOLE PARA INICIAR" % str(g_hud.get("player_name", "PILOTO"))
+			_panel(Rect2(w / 2 - 255, h - 144, 510, 30), CYAN)
+			_text(Vector2(w / 2 - 240, h - 124), prompt, 12, CYAN, 480)
 
-	var alert_y := 178.0 if game_active else 144.0
+	var alert_y := 214.0 if show_game_hud else 144.0
 	if not warn_msg.is_empty():
 		_panel(Rect2(w / 2 - 280, alert_y, 560, 30), warn_col)
 		_text(Vector2(w / 2 - 266, alert_y + 20.0), warn_msg, 12, warn_col, 532)
 
-	var toast_y := 214.0 if game_active else 180.0
+	var toast_y := 250.0 if show_game_hud else 180.0
 	var toast := str(data.get("toast", ""))
 	if not toast.is_empty():
 		_panel(Rect2(w / 2 - 195, toast_y, 390, 30), CYAN)
@@ -301,7 +419,7 @@ func _draw() -> void:
 
 	var cp_msg := str(data.get("copilot_callout", ""))
 	if not cp_msg.is_empty():
-		var cp_y := 250.0 if game_active else 216.0
+		var cp_y := 286.0 if show_game_hud else 216.0
 		_panel(Rect2(w / 2 - 260, cp_y, 520, 32), CYAN)
 		_text(Vector2(w / 2 - 246, cp_y + 21.0), "CO-PILOT: " + cp_msg, 12, CYAN, 492)
 
@@ -344,7 +462,7 @@ func _draw() -> void:
 	_panel(Rect2(16, h - 56, w - 32, 40))
 	_text(
 		Vector2(28, h - 31),
-		"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  I Int  N Desaf  B Vento  T GNSS  O APAS  X Sinal  L Som  R Reset  F1 Diag",
+		"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  R Reset  F4 Game  F5 Hall  F1 Diag",
 		11,
 		INK,
 		w - 56

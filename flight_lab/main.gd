@@ -6,6 +6,9 @@ const OpsSystems = preload("res://ops_systems.gd")
 const TouchControls = preload("res://touch_controls.gd")
 const AcademySync = preload("res://academy_sync.gd")
 const GameMode = preload("res://game_mode.gd")
+const GameUI = preload("res://game_ui.gd")
+const GameAvatars = preload("res://game_avatars.gd")
+const GameHall = preload("res://game_hall.gd")
 const SoundFX = preload("res://sound_fx.gd")
 
 const MAX_ALT := 120.0
@@ -25,6 +28,7 @@ var visuals := VisualWorld.new()
 var ops: OpsSystems = OpsSystems.new()
 var academy: AcademySync = AcademySync.new()
 var game: GameMode = GameMode.new()
+var game_ui: GameUI = GameUI.new()
 var sfx: SoundFX = SoundFX.new()
 
 var last_view := -1
@@ -78,6 +82,7 @@ var _last_academy_seq := -1
 var _last_copilot_seq := -1
 var copilot_callout := ""
 var copilot_callout_timer := 0.0
+var local_game_mode := false
 
 func _ready() -> void:
 	add_child(rc)
@@ -123,6 +128,8 @@ func _ready() -> void:
 	_build_hud()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		call_deferred("_smoke_test")
+	elif "--game" in OS.get_cmdline_user_args():
+		call_deferred("_enter_game_mode", false)
 
 func _smoke_test() -> void:
 	if visuals.rotors.size() != 4 or not is_instance_valid(hud) or not is_instance_valid(visuals.gimbal_pivot) or not is_instance_valid(touch_ui):
@@ -200,6 +207,72 @@ func _smoke_test() -> void:
 		push_error("FLIGHT_AUDIO_FAILED")
 		get_tree().quit(10)
 		return
+	if not is_instance_valid(game_ui) or GameAvatars.get_all().size() != 6:
+		push_error("FLIGHT_GAME_ARCADE_UI_FAILED")
+		get_tree().quit(11)
+		return
+	var smoke_hof := "user://smoke_test_hof.json"
+	var smoke_prof := "user://smoke_test_profile.json"
+	game.hall.configure_paths(smoke_hof, smoke_prof)
+	game.hall.load_all()
+	game.set_active(true, 120.0)
+	game.select_avatar("valkyrie")
+	game.set_player_name("PILOTO SMOKE")
+	game.start_run(120.0)
+	if game.phase != "PLAYING" or game.avatar_id != "valkyrie" or game.player_name != "PILOTO SMOKE":
+		push_error("FLIGHT_GAME_ARCADE_START_FAILED")
+		get_tree().quit(12)
+		return
+	for idx in range(GameMode.CHECKPOINTS.size()):
+		var cp_pos: Vector3 = GameMode.CHECKPOINTS[idx]["pos"]
+		var ev := game.step(0.5, cp_pos, true)
+		if str(ev.get("event", "")) != "CHECKPOINT":
+			push_error("FLIGHT_GAME_ARCADE_CP_FAILED")
+			get_tree().quit(13)
+			return
+		if idx == 0 and game.score != 150:
+			push_error("FLIGHT_GAME_ARCADE_CP1_SCORE_FAILED")
+			get_tree().quit(14)
+			return
+	if game.streak != 5 or game.on_photo() != 50:
+		push_error("FLIGHT_GAME_ARCADE_STREAK_PHOTO_FAILED")
+		get_tree().quit(15)
+		return
+	var land_msg := game.on_landing(0.4, 0.8)
+	if land_msg.is_empty() or game.phase != "RESULTS" or game.outcome != "VICTORY" or not bool(game.last_record_result.get("in_hall", false)):
+		push_error("FLIGHT_GAME_ARCADE_RESULTS_FAILED")
+		get_tree().quit(16)
+		return
+	var check_hall := GameHall.new()
+	check_hall.configure_paths(smoke_hof, smoke_prof)
+	check_hall.load_all()
+	var persisted := check_hall.get_entries()
+	var found_smoke := false
+	var prev_sc := 9999999
+	for item in persisted:
+		var sc_val := int(item.get("score", 0))
+		if sc_val > prev_sc:
+			push_error("FLIGHT_GAME_ARCADE_SORT_FAILED")
+			get_tree().quit(17)
+			return
+		prev_sc = sc_val
+		if str(item.get("player_name", "")) == "PILOTO SMOKE":
+			found_smoke = true
+	if not found_smoke:
+		push_error("FLIGHT_GAME_ARCADE_PERSIST_FAILED")
+		get_tree().quit(18)
+		return
+	game.reset_hall()
+	if game.hall.get_entries().size() != 5:
+		push_error("FLIGHT_GAME_ARCADE_RESET_FAILED")
+		get_tree().quit(19)
+		return
+	game.set_active(false)
+	game_ui.close_all()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(smoke_hof))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(smoke_prof))
+	game.hall.configure_paths(GameHall.DEFAULT_HALL_PATH, GameHall.DEFAULT_PROFILE_PATH)
+	game.hall.load_all()
 	_apply_scenario("LIVRE")
 	for i in range(4):
 		view = i
@@ -212,6 +285,7 @@ func _smoke_test() -> void:
 	print("FLIGHT_OPS_CHALLENGES_READY")
 	print("FLIGHT_ACADEMY_SYNC_READY")
 	print("FLIGHT_GAME_MODE_READY")
+	print("FLIGHT_GAME_ARCADE_READY")
 	print("FLIGHT_COPILOT_READY")
 	print("FLIGHT_AUDIO_READY")
 	get_tree().quit(0)
@@ -258,10 +332,134 @@ func _build_hud() -> void:
 	add_child(layer)
 	layer.add_child(hud)
 	layer.add_child(touch_ui)
+	layer.add_child(game_ui)
 	touch_ui.action_triggered.connect(_on_touch_action)
+	game_ui.play_requested.connect(_on_game_play_requested)
+	game_ui.resume_requested.connect(_on_game_resume_requested)
+	game_ui.avatar_selected.connect(_on_game_avatar_selected)
+	game_ui.player_name_changed.connect(_on_game_player_name_changed)
+	game_ui.time_limit_selected.connect(_on_game_time_limit_selected)
+	game_ui.hall_reset_requested.connect(_on_game_hall_reset)
+	game_ui.menu_toggled.connect(_on_game_menu_toggled)
+	game_ui.hall_toggled.connect(_on_game_hall_toggled)
+	game_ui.exit_game_requested.connect(_exit_game_mode)
+
+func _apply_avatar_visuals() -> void:
+	if game.active:
+		var av := GameAvatars.get_by_id(game.avatar_id)
+		visuals.set_drone_theme(av["shell"], av["accent"], true)
+	else:
+		visuals.set_drone_theme(Color("c5cbd0"), Color("38bdf8"), false)
+
+func _enter_game_mode(open_hall: bool = false) -> void:
+	local_game_mode = true
+	armed = false
+	airborne = false
+	flight_pause = false
+	rth_active = false
+	rth_phase = "IDLE"
+	velocity = Vector3.ZERO
+	_apply_scenario("INSPECAO_FOTO")
+	view = 0
+	last_view = -1
+	game.set_active(true)
+	_apply_avatar_visuals()
+	if open_hall:
+		game_ui.open_hall()
+	else:
+		game_ui.close_hall()
+	sfx.play_event("ui_select")
+
+func _exit_game_mode() -> void:
+	local_game_mode = false
+	game.set_active(false)
+	game_ui.close_all()
+	_apply_avatar_visuals()
+	_apply_scenario("LIVRE")
+	sfx.play_event("ui_select")
+
+func _start_game_run(limit_s: float = -1.0) -> void:
+	armed = false
+	airborne = false
+	flight_pause = false
+	rth_active = false
+	rth_phase = "IDLE"
+	velocity = Vector3.ZERO
+	drone.position = spawn
+	home_pos = spawn
+	heading = 0.0
+	drone.rotation.y = 0.0
+	view = 0
+	last_view = -1
+	visuals.set_home_marker(home_pos)
+	ops.reset_session()
+	ops.wind_level = 1
+	ops.wind_dir_deg = 60.0
+	ops.gnss_enabled = true
+	ops.apas_enabled = true
+	ops.mission_goal = "GAME: Passe pelos 5 anéis, faça até 4 fotos (K) e pouse no Home Pad!"
+	game_ui.close_hall()
+	game.start_run(limit_s)
+	_apply_avatar_visuals()
+	sfx.play_event("game_start")
+	_toast("MODO GAME • %s PRONTO PARA DECOLAR!" % game.player_name)
+
+func _on_game_play_requested(limit_s: float) -> void:
+	_start_game_run(limit_s)
+
+func _on_game_resume_requested() -> void:
+	if game.active and game.phase == "LOBBY":
+		game.phase = "PLAYING"
+		game_ui.close_hall()
+		sfx.play_event("ui_select")
+
+func _on_game_avatar_selected(av_id: String) -> void:
+	game.select_avatar(av_id)
+	_apply_avatar_visuals()
+	sfx.play_event("ui_select")
+
+func _on_game_player_name_changed(new_name: String) -> void:
+	game.set_player_name(new_name)
+
+func _on_game_time_limit_selected(limit_s: float) -> void:
+	game.set_time_limit(limit_s)
+	sfx.play_event("ui_select")
+
+func _on_game_hall_reset() -> void:
+	game.reset_hall()
+	sfx.play_event("ui_select")
+	_toast("HALL DE PONTUAÇÃO RESTAURADO")
+
+func _on_game_menu_toggled() -> void:
+	if not game.active:
+		_enter_game_mode(false)
+		return
+	if game_ui.showing_hall:
+		game_ui.close_hall()
+		return
+	if game.phase == "PLAYING":
+		game.open_lobby()
+	elif game.phase == "LOBBY" and game.started and not game.finished:
+		game.phase = "PLAYING"
+	elif game.phase == "RESULTS":
+		game.open_lobby()
+	sfx.play_event("ui_select")
+
+func _on_game_hall_toggled() -> void:
+	if game_ui.showing_hall:
+		game_ui.close_hall()
+		sfx.play_event("ui_select")
+		return
+	if not game.active:
+		_enter_game_mode(true)
+	else:
+		game_ui.open_hall()
+		sfx.play_event("ui_select")
 
 func _on_touch_action(action_name: String) -> void:
 	match action_name:
+		"toggle_game_mode":
+			_on_game_menu_toggled()
 		"next_scenario":
 			var idx := OpsSystems.SCENARIO_ORDER.find(ops.scenario)
 			_apply_scenario(OpsSystems.SCENARIO_ORDER[(idx + 1) % OpsSystems.SCENARIO_ORDER.size()])
@@ -434,7 +632,7 @@ func _reset_drone() -> void:
 	last_view = -1
 	ops.reset_session()
 	if game.active:
-		game.reset_run()
+		game.start_run()
 	_toast("DRONE REINICIADO NO HOME PAD")
 
 func _apply_scenario(scen_name: String) -> void:
@@ -654,7 +852,15 @@ func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void
 	academy_mission_title = str(st.get("mission_title", ""))
 	academy_course = str(st.get("course_title", ""))
 	academy_student = str(st.get("student_alias", ""))
-	game.set_active(academy_mode == "game", float(st.get("game_time_limit_s", 120.0)))
+	if not academy_student.is_empty():
+		game.apply_academy_student(academy_student)
+	local_game_mode = false
+	if academy_mode == "game":
+		game.set_active(true, float(st.get("game_time_limit_s", 120.0)))
+	else:
+		game.set_active(false)
+		game_ui.close_all()
+	_apply_avatar_visuals()
 	if trigger_scenario:
 		var scen: String = str(st.get("scenario", ""))
 		if scen in OpsSystems.SCENARIO_ORDER:
@@ -716,6 +922,21 @@ func _sync_academy() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if game_ui.is_text_editing():
+		if event.physical_keycode == KEY_ESCAPE:
+			game_ui.blur_text_input()
+		return
+	if game_ui.is_modal_open():
+		match event.physical_keycode:
+			KEY_ENTER, KEY_KP_ENTER:
+				game_ui.trigger_primary_action()
+			KEY_F4:
+				_on_game_menu_toggled()
+			KEY_F5:
+				_on_game_hall_toggled()
+			KEY_ESCAPE:
+				game_ui.handle_escape()
+		return
 	match event.physical_keycode:
 		KEY_1, KEY_2:
 			if not airborne:
@@ -735,6 +956,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F1: hud.details = not hud.details
 		KEY_F2: _execute_action(c1_action)
 		KEY_F3: _execute_action(c2_action)
+		KEY_F4: _on_game_menu_toggled()
+		KEY_F5: _on_game_hall_toggled()
 		KEY_M: _execute_action("cycle_mode")
 		KEY_P: _execute_action("flight_pause")
 		KEY_H: _execute_action("toggle_rth")
@@ -755,7 +978,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_toast("SIMULAÇÃO: PERDA DE SINAL O4!")
 		KEY_L: _execute_action("toggle_sound")
 		KEY_R: _reset_drone()
-		KEY_ESCAPE: get_tree().quit()
+		KEY_ESCAPE:
+			if game.active:
+				_on_game_menu_toggled()
+			else:
+				get_tree().quit()
 
 func _input_axes() -> Vector4:
 	if source == "RC2":
@@ -810,6 +1037,8 @@ func _physics_process(dt: float) -> void:
 	_sync_bridge_rc2()
 	_sync_academy()
 
+	var modal_open := game_ui.is_modal_open()
+
 	if status_toast_timer > 0.0:
 		status_toast_timer = maxf(0.0, status_toast_timer - dt)
 		if status_toast_timer == 0.0:
@@ -819,203 +1048,232 @@ func _physics_process(dt: float) -> void:
 		if copilot_callout_timer == 0.0:
 			copilot_callout = ""
 	photo_flash = maxf(0.0, photo_flash - dt * 3.5)
-	if recording:
-		record_elapsed += dt
-		ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.004 * dt)
-
-	ops.step_wind(dt)
-	visuals.update_windsock(ops.current_wind)
 
 	var dist_home := Vector2(drone.position.x - home_pos.x, drone.position.z - home_pos.z).length()
 	var alt_now := drone.position.y - floor_y
-	if airborne:
-		ops.flight_time_s += dt
-		ops.max_alt_m = maxf(ops.max_alt_m, alt_now)
-		ops.max_dist_m = maxf(ops.max_dist_m, dist_home)
+	var prox := ops.sample_proximity(drone.position, heading)
+	var apas_braking := false
+	var a := Vector4.ZERO
 
-	var bat_ev := ops.step_battery(dt, armed, airborne, velocity, mode, ops.wind_speed_ms, dist_home)
-	if bat_ev == "TRIGGER_SMART_RTH":
-		if ops.gnss_enabled:
-			_start_rth()
-		else:
-			_toast("BATERIA BAIXA (SEM GNSS PARA RTH!)")
-	elif bat_ev == "CRITICAL_AUTOLAND":
-		_cancel_rth("BATERIA CRÍTICA: POUSO AUTOMÁTICO!")
-		_toast("BATERIA <= 10%: POUSO CRÍTICO FORÇADO")
-	elif bat_ev == "BATTERY_EMPTY":
-		armed = false
-		rth_active = false
-		rth_phase = "IDLE"
-		_toast("BATERIA ESGOTADA (0%)!")
+	if not modal_open:
+		if recording:
+			record_elapsed += dt
+			ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.004 * dt)
 
-	var link_ev := ops.step_link(dt, dist_home)
-	if link_ev == "SIGNAL_LOST" and airborne:
-		if ops.failsafe_action == "RTH" and ops.gnss_enabled:
-			_start_rth()
-		elif ops.failsafe_action == "HOVER":
-			flight_pause = true
-			_toast("SINAL O4 PERDIDO: FAILSAFE HOVER")
-		else:
-			ops.critical_autoland = true
-			_toast("SINAL O4 PERDIDO: FAILSAFE POUSO")
+		ops.step_wind(dt)
+		visuals.update_windsock(ops.current_wind)
 
-	if (source == "RC2" and not rc.fresh()) or not get_window().has_focus():
-		armed = false
-		flight_pause = false
-		if rth_active:
-			_cancel_rth("RTH INTERROMPIDO (FAILSAFE)")
+		if airborne:
+			ops.flight_time_s += dt
+			ops.max_alt_m = maxf(ops.max_alt_m, alt_now)
+			ops.max_dist_m = maxf(ops.max_dist_m, dist_home)
 
-	var raw_sticks := _input_axes()
-	if ops.signal_pct <= 0.1:
-		raw_sticks = Vector4.ZERO
-	if rth_active and raw_sticks.length() > 0.55:
-		_cancel_rth("RTH INTERROMPIDO PELO PILOTO")
-	if flight_pause and raw_sticks.length() > 0.20:
-		flight_pause = false
-		_toast("FLIGHT PAUSE LIBERADO")
+		var bat_ev := ops.step_battery(dt, armed, airborne, velocity, mode, ops.wind_speed_ms, dist_home)
+		if bat_ev == "TRIGGER_SMART_RTH":
+			if ops.gnss_enabled:
+				_start_rth()
+			else:
+				_toast("BATERIA BAIXA (SEM GNSS PARA RTH!)")
+		elif bat_ev == "CRITICAL_AUTOLAND":
+			_cancel_rth("BATERIA CRÍTICA: POUSO AUTOMÁTICO!")
+			_toast("BATERIA <= 10%: POUSO CRÍTICO FORÇADO")
+		elif bat_ev == "BATTERY_EMPTY":
+			armed = false
+			rth_active = false
+			rth_phase = "IDLE"
+			_toast("BATERIA ESGOTADA (0%)!")
 
-	if ops.photo_interval_s > 0 and armed and airborne and not recording:
-		ops.interval_accum += dt
-		if ops.interval_accum >= float(ops.photo_interval_s):
-			ops.interval_accum = 0.0
-			_capture_photo(false)
+		var link_ev := ops.step_link(dt, dist_home)
+		if link_ev == "SIGNAL_LOST" and airborne:
+			if ops.failsafe_action == "RTH" and ops.gnss_enabled:
+				_start_rth()
+			elif ops.failsafe_action == "HOVER":
+				flight_pause = true
+				_toast("SINAL O4 PERDIDO: FAILSAFE HOVER")
+			else:
+				ops.critical_autoland = true
+				_toast("SINAL O4 PERDIDO: FAILSAFE POUSO")
 
-	var dial_l: float = float(rc.dials.x) if (source == "RC2" and rc.fresh()) else 0.0
-	var dial_r: float = float(rc.dials.y) if (source == "RC2" and rc.fresh()) else 0.0
-	if dial_trigger_mode == "flick":
-		if absf(dial_l) >= 0.78:
-			_dial_l_extreme_t += dt
-			if _dial_l_extreme_t < 0.20:
-				dial_l = 0.0
+		if (source == "RC2" and not rc.fresh()) or not get_window().has_focus():
+			armed = false
+			flight_pause = false
+			if rth_active:
+				_cancel_rth("RTH INTERROMPIDO (FAILSAFE)")
+
+		var raw_sticks := _input_axes()
+		if ops.signal_pct <= 0.1:
+			raw_sticks = Vector4.ZERO
+		if rth_active and raw_sticks.length() > 0.55:
+			_cancel_rth("RTH INTERROMPIDO PELO PILOTO")
+		if flight_pause and raw_sticks.length() > 0.20:
+			flight_pause = false
+			_toast("FLIGHT PAUSE LIBERADO")
+
+		if ops.photo_interval_s > 0 and armed and airborne and not recording:
+			ops.interval_accum += dt
+			if ops.interval_accum >= float(ops.photo_interval_s):
+				ops.interval_accum = 0.0
+				_capture_photo(false)
+
+		var dial_l: float = float(rc.dials.x) if (source == "RC2" and rc.fresh()) else 0.0
+		var dial_r: float = float(rc.dials.y) if (source == "RC2" and rc.fresh()) else 0.0
+		if dial_trigger_mode == "flick":
+			if absf(dial_l) >= 0.78:
+				_dial_l_extreme_t += dt
+				if _dial_l_extreme_t < 0.20:
+					dial_l = 0.0
+			else:
+				_dial_l_extreme_t = 0.0
+			if absf(dial_r) >= 0.78:
+				_dial_r_extreme_t += dt
+				if _dial_r_extreme_t < 0.20:
+					dial_r = 0.0
+			else:
+				_dial_r_extreme_t = 0.0
 		else:
 			_dial_l_extreme_t = 0.0
-		if absf(dial_r) >= 0.78:
-			_dial_r_extreme_t += dt
-			if _dial_r_extreme_t < 0.20:
-				dial_r = 0.0
-		else:
 			_dial_r_extreme_t = 0.0
-	else:
-		_dial_l_extreme_t = 0.0
-		_dial_r_extreme_t = 0.0
-	var key_gimbal := float(Input.is_physical_key_pressed(KEY_BRACKETRIGHT)) - float(Input.is_physical_key_pressed(KEY_BRACKETLEFT))
-	var key_zoom := float(Input.is_physical_key_pressed(KEY_EQUAL)) - float(Input.is_physical_key_pressed(KEY_MINUS))
-	var gimbal_rate: float = (dial_l if absf(dial_l) > 0.06 else 0.0) + key_gimbal
-	var zoom_rate: float = (dial_r if absf(dial_r) > 0.06 else 0.0) + key_zoom
-	if gimbal_rate != 0.0:
-		gimbal_deg = clampf(gimbal_deg + gimbal_rate * 65.0 * dt, GIMBAL_MIN, GIMBAL_MAX)
-	visuals.set_gimbal_pitch(gimbal_deg)
-	if zoom_rate != 0.0:
-		zoom_factor = clampf(zoom_factor + zoom_rate * 1.8 * dt, ZOOM_MIN, ZOOM_MAX)
+		var key_gimbal := float(Input.is_physical_key_pressed(KEY_BRACKETRIGHT)) - float(Input.is_physical_key_pressed(KEY_BRACKETLEFT))
+		var key_zoom := float(Input.is_physical_key_pressed(KEY_EQUAL)) - float(Input.is_physical_key_pressed(KEY_MINUS))
+		var gimbal_rate: float = (dial_l if absf(dial_l) > 0.06 else 0.0) + key_gimbal
+		var zoom_rate: float = (dial_r if absf(dial_r) > 0.06 else 0.0) + key_zoom
+		if gimbal_rate != 0.0:
+			gimbal_deg = clampf(gimbal_deg + gimbal_rate * 65.0 * dt, GIMBAL_MIN, GIMBAL_MAX)
+		visuals.set_gimbal_pitch(gimbal_deg)
+		if zoom_rate != 0.0:
+			zoom_factor = clampf(zoom_factor + zoom_rate * 1.8 * dt, ZOOM_MIN, ZOOM_MAX)
 
-	var prox := ops.sample_proximity(drone.position, heading)
-	if bool(prox.get("collided", false)) and (armed or airborne):
-		ops.collisions += 1
-		sfx.play_event("collision")
-		if game.active:
-			game.on_collision()
-		armed = false
-		rth_active = false
-		rth_phase = "IDLE"
-		flight_pause = false
-		velocity = Vector3(0.0, -1.5, 0.0)
-		_toast("COLISÃO COM %s! (R p/ reiniciar)" % str(prox.get("collision_name", "OBSTÁCULO")))
-
-	if game.active:
-		var gev := game.step(dt, drone.position, airborne)
-		var g_event: String = str(gev.get("event", ""))
-		if g_event == "CHECKPOINT":
-			sfx.play_event("checkpoint")
-			var suffix := "POUSE NO HOME PAD!" if bool(gev.get("all_done", false)) else "SIGA PARA O PRÓXIMO ANEL"
-			_toast("CHECKPOINT %d/%d (+150 PTS) • %s" % [int(gev.get("cp", 0)), int(gev.get("total", 5)), suffix])
-		elif g_event == "TIMEOUT":
-			sfx.play_event("medal")
-			_toast("TEMPO ESGOTADO! MEDALHA %s • %d PTS" % [game.medal, game.score])
-
-	last_input = raw_sticks if armed else Vector4.ZERO
-	var a := Vector4(_dead(last_input.x), _dead(last_input.y), _dead(last_input.z), _dead(last_input.w))
-	var target := Vector3.ZERO
-	var accel := 5.0
-	var apas_braking := false
-
-	if ops.battery_empty:
-		target = Vector3(0.0, -6.0, 0.0)
-		accel = 9.0
-	elif armed and ops.critical_autoland:
-		heading -= a.w * 1.2 * dt
-		drone.rotation.y = heading
-		var p_crit: Vector3 = Vector3(a.x, 0, -a.y).limit_length() * 3.0
-		p_crit = p_crit.rotated(Vector3.UP, heading)
-		target = Vector3(p_crit.x, -1.6, p_crit.z)
-	elif armed and rth_active:
-		target = _compute_rth_target(dt)
-		accel = 6.0
-	elif armed and flight_pause:
-		target = Vector3.ZERO
-		accel = 8.5
-	elif armed:
-		heading -= a.w * 1.5 * dt
-		drone.rotation.y = heading
-		var planar: Vector3 = Vector3(a.x, 0, -a.y).limit_length() * float(speed_modes[mode])
-		planar = planar.rotated(Vector3.UP, heading)
-		target = Vector3(planar.x, a.z * 3.0, planar.z)
-		if ops.gnss_enabled:
-			# Vento forte reduz velocidade contra o vento e gera leve rajada
-			if ops.wind_speed_ms > 0.5:
-				target += ops.current_wind * 0.14
-		else:
-			# Modo ATTI: baixa retenção e deriva real pelo vento
-			accel = 1.6
-			target += ops.current_wind * 0.65
-		if not airborne and a.z <= 0.0:
-			target = Vector3.ZERO
-
-	if armed and not ops.battery_empty:
-		var apas_res := ops.apply_apas_brake(drone.position, target, mode)
-		target = apas_res.get("vel", target)
-		apas_braking = bool(apas_res.get("braking", false))
-
-	var was_airborne := airborne
-	var prev_vel_y := velocity.y
-	velocity = velocity.move_toward(target, accel * dt)
-	drone.position += velocity * dt
-	drone.position.y = clampf(drone.position.y, floor_y, MAX_ALT)
-	if drone.position.y <= floor_y and velocity.y <= 0:
-		velocity.y = 0
-		drone.position.y = floor_y
-		airborne = false
-	else:
-		airborne = drone.position.y > floor_y + 0.01
-	if drone.position.y >= MAX_ALT and velocity.y > 0:
-		velocity.y = 0
-
-	if was_airborne and not airborne:
-		var summary := ops.build_debrief(dist_home, absf(prev_vel_y))
-		if game.active:
-			var g_summary := game.on_landing(dist_home, absf(prev_vel_y))
-			if not g_summary.is_empty():
-				summary = g_summary
-				ops.debrief_text = g_summary
-				sfx.play_event("medal")
-		elif academy_mode == "course":
-			summary = "CURSO • %s • Fotos: %d" % [summary, photo_count]
-			ops.debrief_text = summary
-		_toast(summary)
-		if ops.critical_autoland:
+		prox = ops.sample_proximity(drone.position, heading)
+		if bool(prox.get("collided", false)) and (armed or airborne):
+			ops.collisions += 1
+			sfx.play_event("collision")
+			if game.active:
+				game.on_collision()
 			armed = false
-			ops.critical_autoland = false
+			rth_active = false
+			rth_phase = "IDLE"
+			flight_pause = false
+			velocity = Vector3(0.0, -1.5, 0.0)
+			_toast("COLISÃO COM %s! (R p/ reiniciar)" % str(prox.get("collision_name", "OBSTÁCULO")))
 
-	var tilt_x := 0.0 if (flight_pause or rth_active) else a.x
-	var tilt_y := 0.0 if (flight_pause or rth_active) else a.y
+		if game.active:
+			var gev := game.step(dt, drone.position, airborne)
+			var g_event: String = str(gev.get("event", ""))
+			if g_event == "START":
+				sfx.play_event("game_start")
+			elif g_event == "TICK":
+				sfx.play_event("countdown_tick")
+			elif g_event == "CHECKPOINT":
+				sfx.play_event("checkpoint")
+				var gained_pts := int(gev.get("points", 150))
+				var st_val := int(gev.get("streak", 1))
+				var st_tag := " • STREAK x%d!" % st_val if st_val >= 2 else ""
+				var suffix := "POUSE NO HOME PAD!" if bool(gev.get("all_done", false)) else "SIGA PARA O PRÓXIMO ANEL"
+				_toast("CHECKPOINT %d/%d (+%d PTS%s) • %s" % [int(gev.get("cp", 0)), int(gev.get("total", 5)), gained_pts, st_tag, suffix])
+			elif g_event == "TIMEOUT":
+				var is_rec := bool(gev.get("is_new_record", false))
+				sfx.play_event("new_record" if is_rec else "timeout")
+				if airborne:
+					flight_pause = true
+				_toast("TEMPO ESGOTADO! MEDALHA %s • %d PTS" % [game.medal, game.score])
+
+		last_input = raw_sticks if armed else Vector4.ZERO
+		a = Vector4(_dead(last_input.x), _dead(last_input.y), _dead(last_input.z), _dead(last_input.w))
+		var target := Vector3.ZERO
+		var accel := 5.0
+
+		if ops.battery_empty:
+			target = Vector3(0.0, -6.0, 0.0)
+			accel = 9.0
+		elif armed and ops.critical_autoland:
+			heading -= a.w * 1.2 * dt
+			drone.rotation.y = heading
+			var p_crit: Vector3 = Vector3(a.x, 0, -a.y).limit_length() * 3.0
+			p_crit = p_crit.rotated(Vector3.UP, heading)
+			target = Vector3(p_crit.x, -1.6, p_crit.z)
+		elif armed and rth_active:
+			target = _compute_rth_target(dt)
+			accel = 6.0
+		elif armed and flight_pause:
+			target = Vector3.ZERO
+			accel = 8.5
+		elif armed:
+			heading -= a.w * 1.5 * dt
+			drone.rotation.y = heading
+			var planar: Vector3 = Vector3(a.x, 0, -a.y).limit_length() * float(speed_modes[mode])
+			planar = planar.rotated(Vector3.UP, heading)
+			target = Vector3(planar.x, a.z * 3.0, planar.z)
+			if ops.gnss_enabled:
+				if ops.wind_speed_ms > 0.5:
+					target += ops.current_wind * 0.14
+			else:
+				accel = 1.6
+				target += ops.current_wind * 0.65
+			if not airborne and a.z <= 0.0:
+				target = Vector3.ZERO
+
+		if armed and not ops.battery_empty:
+			var apas_res := ops.apply_apas_brake(drone.position, target, mode)
+			target = apas_res.get("vel", target)
+			apas_braking = bool(apas_res.get("braking", false))
+
+		var was_airborne := airborne
+		var prev_vel_y := velocity.y
+		velocity = velocity.move_toward(target, accel * dt)
+		drone.position += velocity * dt
+		drone.position.y = clampf(drone.position.y, floor_y, MAX_ALT)
+		if drone.position.y <= floor_y and velocity.y <= 0:
+			velocity.y = 0
+			drone.position.y = floor_y
+			airborne = false
+		else:
+			airborne = drone.position.y > floor_y + 0.01
+		if drone.position.y >= MAX_ALT and velocity.y > 0:
+			velocity.y = 0
+
+		if was_airborne and not airborne:
+			var summary := ops.build_debrief(dist_home, absf(prev_vel_y))
+			if game.active:
+				var g_summary := game.on_landing(dist_home, absf(prev_vel_y))
+				if not g_summary.is_empty():
+					summary = g_summary
+					ops.debrief_text = g_summary
+					armed = false
+					rth_active = false
+					rth_phase = "IDLE"
+					var is_new_rec := bool(game.last_record_result.get("is_new_record", false))
+					sfx.play_event("new_record" if is_new_rec else "medal")
+			elif academy_mode == "course":
+				summary = "CURSO • %s • Fotos: %d" % [summary, photo_count]
+				ops.debrief_text = summary
+			_toast(summary)
+			if ops.critical_autoland:
+				armed = false
+				ops.critical_autoland = false
+	else:
+		last_input = Vector4.ZERO
+
+	var tilt_x := 0.0 if (modal_open or flight_pause or rth_active) else a.x
+	var tilt_y := 0.0 if (modal_open or flight_pause or rth_active) else a.y
 	body.rotation.z = lerpf(body.rotation.z, -tilt_x * 0.22, minf(dt * 5, 1))
 	body.rotation.x = lerpf(body.rotation.x, -tilt_y * 0.22, minf(dt * 5, 1))
-	visuals.animate_rotors(dt, armed or airborne)
+	visuals.animate_rotors(dt, (armed or airborne) and not modal_open)
 	_update_camera(dt)
 
 	var views := ["EXTERNA", "FPV", "VLOS", "ORBITAL"]
 	var age := "—" if rc.last_fresh < 0 else "%d ms" % (Time.get_ticks_msec() - rc.last_fresh)
 	var max_obs_rth := ops.max_obstacle_height_along_path(drone.position, home_pos)
 	var g_snap: Dictionary = game.get_snapshot(drone.position, home_pos)
+	if game.active:
+		var t_world: Vector3 = g_snap.get("target_world_pos", home_pos)
+		g_snap["target_in_front"] = not camera.is_position_behind(t_world)
+		g_snap["target_screen_pos"] = camera.unproject_position(t_world)
+		if int(g_snap.get("next_cp", 0)) >= int(g_snap.get("total_cp", 5)):
+			g_snap["target_label"] = "HOME PAD · %.0fm" % float(g_snap.get("next_cp_dist", 0.0))
+		else:
+			g_snap["target_label"] = "ANEL %d · %.0fm" % [int(g_snap.get("next_cp", 0)) + 1, float(g_snap.get("next_cp_dist", 0.0))]
+
+	modal_open = game_ui.is_modal_open()
 	var snap := {
 		"scene": scene_name,
 		"source": source,
@@ -1087,8 +1345,9 @@ func _physics_process(dt: float) -> void:
 		"academy_course": academy_course,
 		"academy_student": academy_student,
 		"game": g_snap,
+		"game_modal_open": modal_open,
 	}
-	sfx.update_flight(armed or airborne, airborne, velocity.length(), ops.wind_speed_ms, mode)
+	sfx.update_flight((armed or airborne) and not modal_open, airborne, velocity.length(), ops.wind_speed_ms, mode)
 	sfx.update_alerts(dt, rth_active, ops.smart_rth_countdown > 0.0, ops.critical_autoland or ops.signal_pct <= 0.5)
 	academy.send_telemetry(dt, {
 		"pos_x": drone.position.x,
@@ -1130,13 +1389,21 @@ func _physics_process(dt: float) -> void:
 	})
 	hud.update_display(snap)
 	touch_ui.update_state(snap)
+	game_ui.update_state(snap)
 
 func _update_camera(dt: float) -> void:
-	body.visible = view != 1
+	var showcase := (game.active and game_ui.is_modal_open() and not airborne)
+	body.visible = showcase or view != 1
 	var snap := last_view != view
 	last_view = view
 	var weight := 1.0 if snap else 1.0 - exp(-8.0 * dt)
-	if view == 0:
+	if showcase:
+		camera.fov = 58
+		orbit_angle += dt * 0.45
+		var target := drone.position + Vector3(0, 0.75, 2.05).rotated(Vector3.UP, orbit_angle)
+		camera.position = camera.position.lerp(target, 1.0 - exp(-5.0 * dt))
+		camera.look_at(drone.position + Vector3(0, 0.08, 0))
+	elif view == 0:
 		camera.fov = clampf(72.0 / zoom_factor, 16.0, 80.0)
 		var target := drone.position + Vector3(0, 1.65, 3.8).rotated(Vector3.UP, heading)
 		camera.position = camera.position.lerp(target, weight)

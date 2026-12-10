@@ -5,6 +5,9 @@ var gimbal_pivot := Node3D.new()
 var obstacles: Array[Dictionary] = []
 var home_marker := Node3D.new()
 var windsock_pivot := Node3D.new()
+var _drone_shell_mat: StandardMaterial3D
+var _avatar_accent_mat: StandardMaterial3D
+var _avatar_accent_bar: MeshInstance3D
 
 func material(color: Color, metallic: float = 0.0, roughness: float = 0.8) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -181,11 +184,18 @@ void fragment() {
 
 func build_drone(body: Node3D) -> void:
 	var shell := material(Color("c5cbd0"), 0.16, 0.42)
+	_drone_shell_mat = shell
 	var trim := material(Color("46515a"), 0.12, 0.55)
 	var blade := material(Color("253038"), 0.1, 0.6)
 	var lens := material(Color("122c43"), 0.65, 0.14)
 	ellipsoid(body, Vector3(0, 0.015, 0), Vector3(0.245, 0.13, 0.39), shell)
 	ellipsoid(body, Vector3(0, -0.043, 0.015), Vector3(0.205, 0.075, 0.32), trim)
+	_avatar_accent_mat = material(Color("38bdf8"), 0.2, 0.3)
+	_avatar_accent_mat.emission_enabled = true
+	_avatar_accent_mat.emission = Color("38bdf8")
+	_avatar_accent_mat.emission_energy_multiplier = 1.6
+	_avatar_accent_bar = box(body, Vector3(0.08, 0.02, 0.24), Vector3(0, 0.075, -0.02), _avatar_accent_mat)
+	_avatar_accent_bar.visible = false
 	gimbal_pivot.name = "GimbalPivot"
 	body.add_child(gimbal_pivot)
 	gimbal_pivot.position = Vector3(0, -0.045, -0.19)
@@ -225,6 +235,22 @@ func update_windsock(wind_vec: Vector3) -> void:
 
 func set_gimbal_pitch(deg: float) -> void:
 	gimbal_pivot.rotation_degrees.x = clampf(deg, -90.0, 30.0)
+
+func set_drone_theme(shell_color: Color, accent_color: Color, active: bool) -> void:
+	if _drone_shell_mat == null:
+		return
+	if active:
+		_drone_shell_mat.albedo_color = shell_color
+		if _avatar_accent_mat != null:
+			_avatar_accent_mat.albedo_color = accent_color
+			_avatar_accent_mat.emission = accent_color
+			_avatar_accent_mat.emission_energy_multiplier = 1.6
+		if _avatar_accent_bar != null:
+			_avatar_accent_bar.visible = true
+	else:
+		_drone_shell_mat.albedo_color = Color("c5cbd0")
+		if _avatar_accent_bar != null:
+			_avatar_accent_bar.visible = false
 
 func animate_rotors(dt: float, active: bool) -> void:
 	if not active:

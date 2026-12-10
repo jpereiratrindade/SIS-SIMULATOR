@@ -61,6 +61,7 @@ func _build_ui() -> void:
 	_bottom_box.add_child(_make_btn("wind", "VENTO (B)", "cycle_wind", 92.0, 30.0))
 	_bottom_box.add_child(_make_btn("gnss", "GNSS (T)", "toggle_gnss", 88.0, 30.0))
 	_bottom_box.add_child(_make_btn("apas", "APAS (O)", "toggle_apas", 86.0, 30.0))
+	_bottom_box.add_child(_make_btn("game", "GAME (F4)", "toggle_game_mode", 98.0, 30.0))
 
 func _layout() -> void:
 	var w := size.x
@@ -74,6 +75,11 @@ func _layout() -> void:
 
 func update_state(snap: Dictionary) -> void:
 	if not visible:
+		return
+	var modal_open := bool(snap.get("game_modal_open", false))
+	_right_box.visible = not modal_open
+	_bottom_box.visible = not modal_open
+	if modal_open:
 		return
 	var rec: bool = bool(snap.get("recording", false))
 	var rth: bool = bool(snap.get("rth_active", false))
@@ -117,3 +123,9 @@ func update_state(snap: Dictionary) -> void:
 	var b_sound: Button = _buttons["sound"]
 	b_sound.text = "SOM: OFF" if muted else "SOM: ON"
 	_style_btn(b_sound, Color("3d1b20") if muted else Color("142430"), Color("ff8181") if muted else Color("70e0aa"), Color("ffffff"))
+
+	var g_info: Dictionary = snap.get("game", {})
+	var g_active := bool(g_info.get("active", false))
+	var b_game: Button = _buttons["game"]
+	b_game.text = "MENU GAME" if g_active else "GAME (F4)"
+	_style_btn(b_game, Color("0f3a30") if g_active else Color("142430"), Color("70e0aa") if g_active else Color("fbbf24"), Color("ffffff"))
