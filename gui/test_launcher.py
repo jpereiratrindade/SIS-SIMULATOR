@@ -1,6 +1,7 @@
 """Unit and integration tests for the single-command sis-simulator launcher."""
 import json
 import os
+import socket
 import stat
 import subprocess
 import tempfile
@@ -52,7 +53,22 @@ exit 0
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        for flag in ("--web", "--no-flight", "--no-bridge", "--scene", "--install", "--probe", "--stick-mode"):
+        for flag in (
+            "--web",
+            "--no-web",
+            "--game",
+            "--free",
+            "--academy",
+            "--no-academy",
+            "--academy-port",
+            "--academy-root",
+            "--no-flight",
+            "--no-bridge",
+            "--scene",
+            "--install",
+            "--probe",
+            "--stick-mode",
+        ):
             self.assertIn(flag, proc.stdout)
 
     def test_install_and_uninstall_in_temp_home(self):
@@ -148,7 +164,7 @@ exit 0
                 env["GODOT_BIN"] = str(fake_godot)
 
                 proc = subprocess.run(
-                    [str(LAUNCHER), "--port", str(srv.port)],
+                    [str(LAUNCHER), "--no-web", "--no-academy", "--port", str(srv.port)],
                     cwd=str(REPO_ROOT),
                     env=env,
                     capture_output=True,
@@ -157,6 +173,7 @@ exit 0
                 )
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertIn("Reutilizando bridge ativa", proc.stdout)
+                self.assertIn("--game", args_out.read_text(encoding="utf-8").splitlines())
 
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 with opener.open(srv.url + "/api/state", timeout=2) as resp:
@@ -194,7 +211,7 @@ exit 0
                 env["no_proxy"] = "localhost,127.0.0.0/8,::1"
 
                 proc = subprocess.run(
-                    [str(LAUNCHER), "--port", str(srv.port)],
+                    [str(LAUNCHER), "--no-web", "--no-academy", "--port", str(srv.port)],
                     cwd=str(REPO_ROOT),
                     env=env,
                     capture_output=True,
@@ -203,6 +220,7 @@ exit 0
                 )
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertIn("Reutilizando bridge ativa", proc.stdout)
+                self.assertIn("--game", args_out.read_text(encoding="utf-8").splitlines())
         finally:
             proxy.shutdown()
             proxy.server_close()
@@ -216,7 +234,7 @@ exit 0
         try:
             port = httpd.server_address[1]
             proc = subprocess.run(
-                [str(LAUNCHER), "--port", str(port), "--no-flight"],
+                [str(LAUNCHER), "--no-web", "--no-academy", "--port", str(port), "--no-flight"],
                 cwd=str(REPO_ROOT),
                 capture_output=True,
                 text=True,
@@ -228,6 +246,159 @@ exit 0
             httpd.shutdown()
             httpd.server_close()
             thread.join(timeout=2.0)
+
+    def test_default_launches_game_mode_and_free_disables_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            args_out = tmp_path / "godot_args.txt"
+            fake_godot = self._make_fake_godot(tmp_path, args_out)
+            env = os.environ.copy()
+            env["GODOT_BIN"] = str(fake_godot)
+
+            proc_game = subprocess.run(
+                [str(LAUNCHER), "--no-bridge", "--no-academy", "--no-web"],
+                cwd=str(tmp_path),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_game.returncode, 0, proc_game.stderr)
+            self.assertIn("--game", args_out.read_text(encoding="utf-8").splitlines())
+
+            args_out.unlink()
+            proc_free = subprocess.run(
+                [str(LAUNCHER), "--no-bridge", "--no-academy", "--no-web", "--free"],
+                cwd=str(tmp_path),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_free.returncode, 0, proc_free.stderr)
+            self.assertNotIn("--game", args_out.read_text(encoding="utf-8").splitlines())
+
+    def test_starts_and_stops_owned_academy_and_reuses_external(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            args_out = tmp_path / "godot_args.txt"
+            mode_out = tmp_path / "academy_mode.txt"
+            fake_godot = self._make_fake_godot(tmp_path, args_out)
+
+            pkg = tmp_path / "academy"
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "__main__.py").write_text(
+                f"""import argparse, json, signal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--host", default="127.0.0.1")
+ap.add_argument("--port", type=int, default=8796)
+ap.add_argument("--mode", default="local")
+args = ap.parse_args()
+with open({str(mode_out)!r}, "w", encoding="utf-8") as fh:
+    fh.write(args.mode)
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *a):
+        return
+    def do_GET(self):
+        if self.path == "/api/flight-state":
+            body = json.dumps({{"status": "ok", "operation_mode": args.mode}}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+srv = ThreadingHTTPServer((args.host, args.port), H)
+def _stop(_sig, _frm):
+    raise KeyboardInterrupt()
+signal.signal(signal.SIGINT, _stop)
+signal.signal(signal.SIGTERM, _stop)
+try:
+    srv.serve_forever()
+except KeyboardInterrupt:
+    pass
+finally:
+    srv.server_close()
+""",
+                encoding="utf-8",
+            )
+
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                free_port = s.getsockname()[1]
+
+            env = os.environ.copy()
+            env["GODOT_BIN"] = str(fake_godot)
+
+            proc = subprocess.run(
+                [
+                    str(LAUNCHER),
+                    "--no-bridge",
+                    "--no-web",
+                    "--academy-root",
+                    str(tmp_path),
+                    "--academy-port",
+                    str(free_port),
+                ],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("Academy iniciado", proc.stdout)
+            self.assertEqual(mode_out.read_text(encoding="utf-8"), "game")
+            self.assertIn("--game", args_out.read_text(encoding="utf-8").splitlines())
+
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with self.assertRaises(Exception):
+                opener.open(f"http://127.0.0.1:{free_port}/api/flight-state", timeout=0.5)
+
+            class _ExtHandler(BaseHTTPRequestHandler):
+                def log_message(self, fmt, *a):
+                    return
+
+                def do_GET(self):
+                    if self.path == "/api/flight-state":
+                        body = b'{"status":"ok","operation_mode":"game"}'
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+            ext_srv = ThreadingHTTPServer(("127.0.0.1", 0), _ExtHandler)
+            ext_thread = threading.Thread(target=ext_srv.serve_forever, daemon=True)
+            ext_thread.start()
+            try:
+                ext_port = ext_srv.server_address[1]
+                proc_reuse = subprocess.run(
+                    [str(LAUNCHER), "--no-bridge", "--no-web", "--academy-port", str(ext_port)],
+                    cwd=str(REPO_ROOT),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc_reuse.returncode, 0, proc_reuse.stderr)
+                self.assertIn("Reutilizando Academy ativo", proc_reuse.stdout)
+                with opener.open(f"http://127.0.0.1:{ext_port}/api/flight-state", timeout=2) as resp:
+                    self.assertEqual(resp.status, 200)
+            finally:
+                ext_srv.shutdown()
+                ext_srv.server_close()
+                ext_thread.join(timeout=2.0)
 
 
 if __name__ == "__main__":

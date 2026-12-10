@@ -14,11 +14,17 @@ export PATH
 
 HOST="${SIS_HOST:-127.0.0.1}"
 PORT="${SIS_PORT:-8795}"
+ACADEMY_PORT="${SIS_ACADEMY_PORT:-8796}"
+ACADEMY_ROOT="${SIS_ACADEMY_ROOT:-}"
+ACADEMY_ROOT_EXPLICIT=0
+ACADEMY_MODE="${SIS_ACADEMY_MODE:-}"
 TOOLBOX="${SIS_TOOLBOX:-dji-rc2}"
 FORCE_TOOLBOX=0
-OPEN_WEB=0
+OPEN_WEB=1
 RUN_FLIGHT=1
 RUN_BRIDGE=1
+RUN_ACADEMY=1
+START_GAME=1
 DEBUG=0
 CALIBRATE=0
 PROBE=0
@@ -35,41 +41,57 @@ BRIDGE_OWNED=0
 BRIDGE_WRAPPER_PID=""
 PIDFILE=""
 LOGFILE=""
+ACADEMY_OWNED=0
+ACADEMY_ACTIVE=0
+ACADEMY_WRAPPER_PID=""
+ACADEMY_PIDFILE=""
+ACADEMY_LOGFILE=""
 CLEANED=0
 
 usage() {
   cat <<'EOF'
 Uso: sis-simulator [OPCOES] [-- ARGS_GODOT...]
 
-Inicia a bridge/monitor do DJI RC 2 e o simulador de voo (Godot Flight Lab)
-em um unico comando, encerrando a bridge ao fechar o simulador.
+Inicia tudo em um unico comando: bridge/monitor DJI RC 2 (:8795),
+portal Academy (:8796, quando disponivel), abas Web no navegador e o
+Flight Lab 3D (Godot) direto no Modo Game (Avatar + Hall de Pontuacao),
+encerrando os servicos iniciados ao fechar o simulador.
 
 Opcoes:
-  -w, --web               Abre o monitor web no navegador padrao
-      --no-flight         Executa apenas a bridge e o monitor web (sem Godot)
-      --bridge-only       Sinonimo de --no-flight
-      --monitor           Sinonimo de --no-flight
-      --no-bridge         Inicia apenas o simulador Godot (sem bridge)
-      --scene CAMINHO     Carrega um cenario .glb (caminho convertido para absoluto)
-      --renderer METODO   Renderer do Godot (ex.: forward_plus, gl_compatibility)
-      --toolbox NOME      Forca execucao da bridge no toolbox (padrao: dji-rc2)
-      --host HOST         Host HTTP do monitor (padrao: 127.0.0.1)
-      --port PORTA        Porta HTTP do monitor (padrao: 8795)
-      --rate HZ           Taxa de polling da bridge em Hz
-      --stick-mode MODO   Mapeamento dos sticks (mode1, mode2, mode3)
-      --engine-root DIR   Caminho do repositorio dji-rc2-linux-joystick
-      --debug             Imprime valores brutos/saida da bridge e logs
-      --calibrate         Executa calibracao interativa do DJI RC 2
-      --probe             Executa sonda passiva segura para botoes fisicos do RC 2
-      --smoke-test        Executa smoke test do Flight Lab
-      --install           Instala comando global (~/.local/bin/sis-simulator) e atalho .desktop
-      --uninstall         Remove comando global e atalho .desktop
-  -h, --help              Exibe esta ajuda
+  -w, --web                 Abre os paineis web no navegador (padrao)
+      --no-web              Nao abre abas do navegador automaticamente
+      --game                Abre o Flight Lab direto no Modo Game (padrao)
+      --free, --no-game     Abre o Flight Lab no modo Voo Livre
+      --academy             Inicia ou reutiliza o portal Academy (padrao)
+      --no-academy          Nao inicia o portal Academy
+      --academy-port PORTA  Porta HTTP do Academy (padrao: 8796)
+      --academy-root DIR    Diretorio que contem o pacote academy/
+      --academy-mode MODO   Modo inicial do Academy (local, course, game, demo)
+      --no-flight           Executa apenas os servicos web/bridge (sem Godot)
+      --bridge-only         Sinonimo de --no-flight
+      --monitor             Sinonimo de --no-flight
+      --no-bridge           Nao inicia a bridge do DJI RC 2
+      --scene CAMINHO       Carrega um cenario .glb (caminho convertido para absoluto)
+      --renderer METODO     Renderer do Godot (ex.: forward_plus, gl_compatibility)
+      --toolbox NOME        Forca execucao da bridge no toolbox (padrao: dji-rc2)
+      --host HOST           Host HTTP dos servicos locais (padrao: 127.0.0.1)
+      --port PORTA          Porta HTTP da bridge/monitor (padrao: 8795)
+      --rate HZ             Taxa de polling da bridge em Hz
+      --stick-mode MODO     Mapeamento dos sticks (mode1, mode2, mode3)
+      --engine-root DIR     Caminho do repositorio dji-rc2-linux-joystick
+      --debug               Imprime valores brutos/saida da bridge e logs
+      --calibrate           Executa calibracao interativa do DJI RC 2
+      --probe               Executa sonda passiva segura para botoes fisicos do RC 2
+      --smoke-test          Executa smoke test headless/rapido do Flight Lab
+      --install             Instala comando global (~/.local/bin/sis-simulator) e atalho .desktop
+      --uninstall           Remove comando global e atalho .desktop
+  -h, --help                Exibe esta ajuda
 
 Exemplos:
   sis-simulator
-  sis-simulator --web
-  sis-simulator --no-flight --web
+  sis-simulator --free
+  sis-simulator --no-web --no-academy
+  sis-simulator --no-flight
   sis-simulator --no-bridge
   sis-simulator --scene ./cenarios/levantamento.glb --renderer gl_compatibility
 EOF
@@ -92,6 +114,55 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     -w|--web)
       OPEN_WEB=1
+      shift
+      ;;
+    --no-web)
+      OPEN_WEB=0
+      shift
+      ;;
+    --game)
+      START_GAME=1
+      shift
+      ;;
+    --free|--no-game)
+      START_GAME=0
+      shift
+      ;;
+    --academy)
+      RUN_ACADEMY=1
+      shift
+      ;;
+    --no-academy)
+      RUN_ACADEMY=0
+      shift
+      ;;
+    --academy-port)
+      require_value "$1" "$#"
+      ACADEMY_PORT="$2"
+      shift 2
+      ;;
+    --academy-port=*)
+      ACADEMY_PORT="${1#--academy-port=}"
+      shift
+      ;;
+    --academy-root)
+      require_value "$1" "$#"
+      ACADEMY_ROOT="$(resolve_abs_path "$2")"
+      ACADEMY_ROOT_EXPLICIT=1
+      shift 2
+      ;;
+    --academy-root=*)
+      ACADEMY_ROOT="$(resolve_abs_path "${1#--academy-root=}")"
+      ACADEMY_ROOT_EXPLICIT=1
+      shift
+      ;;
+    --academy-mode)
+      require_value "$1" "$#"
+      ACADEMY_MODE="$2"
+      shift 2
+      ;;
+    --academy-mode=*)
+      ACADEMY_MODE="${1#--academy-mode=}"
       shift
       ;;
     --no-flight|--bridge-only|--monitor)
@@ -220,6 +291,15 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+for farg in "${FLIGHT_ARGS[@]}"; do
+  if [[ "$farg" == "--smoke-test" ]]; then
+    OPEN_WEB=0
+    RUN_ACADEMY=0
+    START_GAME=0
+    break
+  fi
+done
+
 install_launcher() {
   local bin_dir="$HOME/.local/bin"
   local bin_link="$bin_dir/sis-simulator"
@@ -234,20 +314,24 @@ install_launcher() {
 Type=Application
 Version=1.0
 Name=SIS-SIMULATOR
-Comment=Simulador de voo e monitor DJI RC 2
+Comment=Simulador de voo, Modo Game, Academy e monitor DJI RC 2
 Exec=$bin_link
 Icon=input-gaming
 Terminal=false
 Categories=Simulation;Utility;
-Actions=WithWeb;MonitorOnly;
+Actions=FreeFlight;NoWeb;MonitorOnly;
 
-[Desktop Action WithWeb]
-Name=Abrir com monitor web
-Exec=$bin_link --web
+[Desktop Action FreeFlight]
+Name=Abrir em Voo Livre
+Exec=$bin_link --free
+
+[Desktop Action NoWeb]
+Name=Sem abrir abas no navegador
+Exec=$bin_link --no-web
 
 [Desktop Action MonitorOnly]
-Name=Apenas monitor web (RC 2)
-Exec=$bin_link --no-flight --web
+Name=Apenas servicos web (sem Godot)
+Exec=$bin_link --no-flight
 EOF
 
   echo "Comando instalado: $bin_link -> $ROOT/tools/sis-simulator"
@@ -288,13 +372,17 @@ elif [[ "$ACTION" == "uninstall" ]]; then
   exit 0
 fi
 
-if [[ "$CALIBRATE" -eq 0 && "$PROBE" -eq 0 && "$RUN_BRIDGE" -eq 0 && "$RUN_FLIGHT" -eq 0 ]]; then
-  echo "Erro: --no-bridge e --no-flight nao podem ser usados juntos." >&2
+if [[ "$CALIBRATE" -eq 0 && "$PROBE" -eq 0 && "$RUN_BRIDGE" -eq 0 && "$RUN_ACADEMY" -eq 0 && "$RUN_FLIGHT" -eq 0 ]]; then
+  echo "Erro: nenhum servico ou interface selecionado (--no-bridge, --no-academy e --no-flight juntos)." >&2
   exit 2
 fi
 
 if [[ "$RUN_FLIGHT" -eq 1 && "$RUN_BRIDGE" -eq 1 && ( "$HOST" != "127.0.0.1" || "$PORT" != "8795" ) ]]; then
   echo "Aviso: flight_lab/rc_input.gd consulta http://127.0.0.1:8795/api/state; usando ${HOST}:${PORT} apenas na bridge." >&2
+fi
+
+if [[ "$RUN_FLIGHT" -eq 1 && "$RUN_ACADEMY" -eq 1 && ( "$HOST" != "127.0.0.1" || "$ACADEMY_PORT" != "8796" ) ]]; then
+  echo "Aviso: flight_lab/academy_sync.gd consulta http://127.0.0.1:8796/api/flight-state; usando ${HOST}:${ACADEMY_PORT} apenas no Academy." >&2
 fi
 
 detect_bridge_mode() {
@@ -322,25 +410,60 @@ detect_bridge_mode() {
   exit 1
 }
 
-probe_bridge() {
+resolve_academy_root() {
+  if [[ -n "$ACADEMY_ROOT" ]]; then
+    local resolved
+    resolved="$(resolve_abs_path "$ACADEMY_ROOT")"
+    if [[ -f "$resolved/academy/__main__.py" ]]; then
+      echo "$resolved"
+      return 0
+    fi
+    if [[ "$ACADEMY_ROOT_EXPLICIT" -eq 1 || -n "${SIS_ACADEMY_ROOT:-}" ]]; then
+      echo "Erro: pacote academy/ nao encontrado em: $resolved" >&2
+      exit 1
+    fi
+    return 0
+  fi
+
+  local parent_dir
+  parent_dir="$(dirname "$ROOT")"
+  local candidate
+  for candidate in "$ROOT" "$parent_dir/SIS-SIMULATOR-ACADEMY" "$parent_dir/SIS-SIMULATOR-WORLDS"; do
+    if [[ -f "$candidate/academy/__main__.py" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 0
+}
+
+probe_http_json() {
   local host="$1"
   local port="$2"
-  python3 - "$host" "$port" <<'PY'
+  local path="$3"
+  local mode="$4"
+  python3 - "$host" "$port" "$path" "$mode" <<'PY'
 import http.client
 import json
 import sys
 
-host, port = sys.argv[1], int(sys.argv[2])
+host, port, path, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 conn = http.client.HTTPConnection(host, port, timeout=0.4)
 try:
-    conn.request("GET", "/api/state")
+    conn.request("GET", path)
     resp = conn.getresponse()
     body = resp.read()
     if resp.status != 200:
         sys.exit(2)
     data = json.loads(body.decode("utf-8"))
-    if isinstance(data, dict) and "channels" in data and "status" in data:
-        sys.exit(0)
+    if not isinstance(data, dict):
+        sys.exit(2)
+    if mode == "bridge":
+        if "channels" in data and "status" in data:
+            sys.exit(0)
+    elif mode == "academy":
+        if data.get("status") == "ok" and "operation_mode" in data:
+            sys.exit(0)
     sys.exit(2)
 except ConnectionRefusedError:
     sys.exit(1)
@@ -353,6 +476,45 @@ finally:
 PY
 }
 
+probe_bridge() {
+  probe_http_json "$1" "$2" "/api/state" "bridge"
+}
+
+probe_academy() {
+  probe_http_json "$1" "$2" "/api/flight-state" "academy"
+}
+
+stop_managed_process() {
+  local pidfile="$1"
+  local wrapper_pid="$2"
+  local inner_pid=""
+
+  if [[ -n "$pidfile" && -f "$pidfile" ]]; then
+    inner_pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
+  fi
+
+  if [[ "$inner_pid" =~ ^[0-9]+$ ]] && kill -0 "$inner_pid" 2>/dev/null; then
+    kill -INT "$inner_pid" 2>/dev/null || true
+    local i=0
+    while [[ "$i" -lt 25 ]] && kill -0 "$inner_pid" 2>/dev/null; do
+      sleep 0.1
+      i=$((i + 1))
+    done
+    if kill -0 "$inner_pid" 2>/dev/null; then
+      kill -TERM "$inner_pid" 2>/dev/null || true
+      sleep 0.5
+    fi
+    if kill -0 "$inner_pid" 2>/dev/null; then
+      kill -KILL "$inner_pid" 2>/dev/null || true
+    fi
+  fi
+
+  if [[ -n "$wrapper_pid" ]] && kill -0 "$wrapper_pid" 2>/dev/null; then
+    kill -TERM "$wrapper_pid" 2>/dev/null || true
+    wait "$wrapper_pid" 2>/dev/null || true
+  fi
+}
+
 cleanup() {
   if [[ "$CLEANED" -eq 1 ]]; then
     return
@@ -360,35 +522,17 @@ cleanup() {
   CLEANED=1
 
   if [[ "$BRIDGE_OWNED" -eq 1 ]]; then
-    local inner_pid=""
-    if [[ -n "$PIDFILE" && -f "$PIDFILE" ]]; then
-      inner_pid="$(tr -d '[:space:]' < "$PIDFILE" 2>/dev/null || true)"
-    fi
-
-    if [[ "$inner_pid" =~ ^[0-9]+$ ]] && kill -0 "$inner_pid" 2>/dev/null; then
-      kill -INT "$inner_pid" 2>/dev/null || true
-      local i=0
-      while [[ "$i" -lt 25 ]] && kill -0 "$inner_pid" 2>/dev/null; do
-        sleep 0.1
-        i=$((i + 1))
-      done
-      if kill -0 "$inner_pid" 2>/dev/null; then
-        kill -TERM "$inner_pid" 2>/dev/null || true
-        sleep 0.5
-      fi
-      if kill -0 "$inner_pid" 2>/dev/null; then
-        kill -KILL "$inner_pid" 2>/dev/null || true
-      fi
-    fi
-
-    if [[ -n "$BRIDGE_WRAPPER_PID" ]] && kill -0 "$BRIDGE_WRAPPER_PID" 2>/dev/null; then
-      kill -TERM "$BRIDGE_WRAPPER_PID" 2>/dev/null || true
-      wait "$BRIDGE_WRAPPER_PID" 2>/dev/null || true
-    fi
+    stop_managed_process "$PIDFILE" "$BRIDGE_WRAPPER_PID"
+  fi
+  if [[ "$ACADEMY_OWNED" -eq 1 ]]; then
+    stop_managed_process "$ACADEMY_PIDFILE" "$ACADEMY_WRAPPER_PID"
   fi
 
   if [[ -n "$PIDFILE" ]]; then
     rm -f "$PIDFILE"
+  fi
+  if [[ -n "$ACADEMY_PIDFILE" ]]; then
+    rm -f "$ACADEMY_PIDFILE"
   fi
 }
 
@@ -488,6 +632,72 @@ start_bridge() {
   exit 1
 }
 
+start_academy() {
+  local academy_dir="$1"
+  local academy_args=(--host "$HOST" --port "$ACADEMY_PORT")
+  if [[ -n "$ACADEMY_MODE" ]]; then
+    academy_args+=(--mode "$ACADEMY_MODE")
+  elif [[ "$START_GAME" -eq 1 ]]; then
+    academy_args+=(--mode game)
+  fi
+
+  mkdir -p "$RUNTIME_DIR"
+  ACADEMY_PIDFILE="$(mktemp "${RUNTIME_DIR}/sis-simulator-academy-XXXXXX.pid")"
+  ACADEMY_LOGFILE="${RUNTIME_DIR}/sis-simulator-academy-${ACADEMY_PORT}.log"
+  : >"$ACADEMY_LOGFILE"
+
+  local py_path="$academy_dir${PYTHONPATH:+:$PYTHONPATH}"
+  local launch_cmd=(env "PYTHONPATH=$py_path" sh -c 'echo $$ > "$1"; shift; exec python3 -m academy "$@"' _ "$ACADEMY_PIDFILE" "${academy_args[@]}")
+
+  if [[ "$DEBUG" -eq 1 ]]; then
+    "${launch_cmd[@]}" </dev/null > >(tee -a "$ACADEMY_LOGFILE") 2>&1 &
+  else
+    "${launch_cmd[@]}" </dev/null >>"$ACADEMY_LOGFILE" 2>&1 &
+  fi
+  ACADEMY_WRAPPER_PID=$!
+  ACADEMY_OWNED=1
+
+  local i=0
+  local probe_rc=1
+  while [[ "$i" -lt 100 ]]; do
+    probe_rc=0
+    probe_academy "$HOST" "$ACADEMY_PORT" || probe_rc=$?
+    if [[ "$probe_rc" -eq 0 ]]; then
+      ACADEMY_ACTIVE=1
+      echo "Academy iniciado em http://${HOST}:${ACADEMY_PORT} (log: ${ACADEMY_LOGFILE})"
+      return 0
+    fi
+    if ! kill -0 "$ACADEMY_WRAPPER_PID" 2>/dev/null; then
+      echo "Erro: o portal Academy encerrou antes de ficar pronto." >&2
+      if [[ -s "$ACADEMY_LOGFILE" ]]; then
+        echo "--- Log do Academy ($ACADEMY_LOGFILE) ---" >&2
+        cat "$ACADEMY_LOGFILE" >&2
+      fi
+      exit 1
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+
+  echo "Erro: timeout aguardando o Academy em http://${HOST}:${ACADEMY_PORT}." >&2
+  if [[ -s "$ACADEMY_LOGFILE" ]]; then
+    echo "--- Log do Academy ($ACADEMY_LOGFILE) ---" >&2
+    cat "$ACADEMY_LOGFILE" >&2
+  fi
+  exit 1
+}
+
+open_url() {
+  local label="$1"
+  local url="$2"
+  if [[ -z "${SIS_NO_BROWSER:-}" ]] && [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null 2>&1; then
+    nohup xdg-open "$url" >/dev/null 2>&1 &
+    echo "$label aberto no navegador: $url"
+  else
+    echo "$label disponivel em: $url"
+  fi
+}
+
 if [[ "$RUN_BRIDGE" -eq 1 ]]; then
   probe_rc=0
   probe_bridge "$HOST" "$PORT" || probe_rc=$?
@@ -507,24 +717,69 @@ if [[ "$RUN_BRIDGE" -eq 1 ]]; then
   esac
 fi
 
-if [[ "$OPEN_WEB" -eq 1 && "$RUN_BRIDGE" -eq 1 ]]; then
-  MONITOR_URL="http://${HOST}:${PORT}"
-  if command -v xdg-open >/dev/null 2>&1; then
-    nohup xdg-open "$MONITOR_URL" >/dev/null 2>&1 &
-    echo "Monitor web aberto no navegador: $MONITOR_URL"
-  else
-    echo "Monitor web disponivel em: $MONITOR_URL"
+if [[ "$RUN_ACADEMY" -eq 1 ]]; then
+  probe_rc=0
+  probe_academy "$HOST" "$ACADEMY_PORT" || probe_rc=$?
+  case "$probe_rc" in
+    0)
+      ACADEMY_OWNED=0
+      ACADEMY_ACTIVE=1
+      echo "Reutilizando Academy ativo em http://${HOST}:${ACADEMY_PORT}"
+      ;;
+    2)
+      echo "Erro: porta ${ACADEMY_PORT} em ${HOST} ja esta ocupada por outro servico." >&2
+      echo "Use --academy-port PORTA para escolher outra porta ou --no-academy." >&2
+      exit 1
+      ;;
+    *)
+      ACADEMY_DIR="$(resolve_academy_root)"
+      if [[ -n "$ACADEMY_DIR" ]]; then
+        start_academy "$ACADEMY_DIR"
+      else
+        echo "Aviso: pacote academy/ nao encontrado; iniciando sem portal Academy."
+      fi
+      ;;
+  esac
+fi
+
+if [[ "$OPEN_WEB" -eq 1 ]]; then
+  if [[ "$RUN_BRIDGE" -eq 1 ]]; then
+    open_url "Monitor web" "http://${HOST}:${PORT}"
+  fi
+  if [[ "$ACADEMY_ACTIVE" -eq 1 ]]; then
+    open_url "Portal Academy" "http://${HOST}:${ACADEMY_PORT}"
   fi
 fi
 
 if [[ "$RUN_FLIGHT" -eq 0 ]]; then
-  if [[ "$BRIDGE_OWNED" -eq 1 ]]; then
-    echo "Monitor ativo em http://${HOST}:${PORT}. Pressione Ctrl+C para encerrar."
-    wait "$BRIDGE_WRAPPER_PID"
+  owned_pids=()
+  if [[ "$BRIDGE_OWNED" -eq 1 && -n "$BRIDGE_WRAPPER_PID" ]]; then
+    owned_pids+=("$BRIDGE_WRAPPER_PID")
+  fi
+  if [[ "$ACADEMY_OWNED" -eq 1 && -n "$ACADEMY_WRAPPER_PID" ]]; then
+    owned_pids+=("$ACADEMY_WRAPPER_PID")
+  fi
+
+  if [[ "${#owned_pids[@]}" -gt 0 ]]; then
+    echo "Servicos ativos. Pressione Ctrl+C para encerrar."
+    wait "${owned_pids[@]}" || true
   else
-    echo "Bridge externa continua ativa em http://${HOST}:${PORT}."
+    echo "Servicos externos continuam ativos."
   fi
   exit 0
+fi
+
+if [[ "$START_GAME" -eq 1 ]]; then
+  has_game_arg=0
+  for farg in "${FLIGHT_ARGS[@]}"; do
+    if [[ "$farg" == "--game" ]]; then
+      has_game_arg=1
+      break
+    fi
+  done
+  if [[ "$has_game_arg" -eq 0 ]]; then
+    FLIGHT_ARGS=("--game" "${FLIGHT_ARGS[@]}")
+  fi
 fi
 
 if [[ -n "$SCENE" ]]; then

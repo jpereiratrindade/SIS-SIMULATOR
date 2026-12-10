@@ -911,8 +911,17 @@ func _sync_academy() -> void:
 	if academy.command_seq != _last_academy_seq:
 		var first_sync := (_last_academy_seq == -1)
 		_last_academy_seq = academy.command_seq
-		var should_apply := (not first_sync) or (str(academy.state.get("operation_mode", "")) == "demo") or (academy.command_seq > 0) or (str(academy.state.get("scenario", "LIVRE")) != "LIVRE")
-		_apply_academy_state(academy.state, should_apply)
+		if first_sync and local_game_mode:
+			academy_mode = str(academy.state.get("operation_mode", ""))
+			academy_mode_label = str(academy.state.get("operation_mode_label", "LOCAL"))
+			academy_mission_title = str(academy.state.get("mission_title", ""))
+			academy_course = str(academy.state.get("course_title", ""))
+			academy_student = str(academy.state.get("student_alias", ""))
+			if not academy_student.is_empty():
+				game.apply_academy_student(academy_student)
+		else:
+			var should_apply := (not first_sync) or (str(academy.state.get("operation_mode", "")) == "demo") or (academy.command_seq > 0) or (str(academy.state.get("scenario", "LIVRE")) != "LIVRE")
+			_apply_academy_state(academy.state, should_apply)
 	if academy.copilot_seq != _last_copilot_seq:
 		var first_cp := (_last_copilot_seq == -1)
 		_last_copilot_seq = academy.copilot_seq

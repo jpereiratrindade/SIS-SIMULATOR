@@ -12,20 +12,24 @@ Instale o comando global (`~/.local/bin/sis-simulator`) e o atalho de aplicativo
 ./tools/sis-simulator --install
 ```
 
-Depois disso, escolha o modo de execução conforme a interface desejada:
+Depois disso, execute `sis-simulator` para levantar **tudo de uma vez** (ou combine as flags para desligar partes):
 
-- **Simulador 3D (Flight Lab em Godot) + bridge do DJI RC 2:**
+- **Tudo junto em um único comando (padrão):**
   ```sh
   sis-simulator
   ```
-  Inicia a bridge (ou reutiliza uma já ativa em `127.0.0.1:8795`), abre a janela do **Flight Lab** no Godot e encerra a bridge automaticamente ao fechar o simulador.
-- **Simulador 3D + Monitor Web no navegador:**
+  Inicia (ou reutiliza) a **bridge DJI RC 2** (`http://127.0.0.1:8795`) e o portal **Academy** (`http://127.0.0.1:8796`, quando o pacote `academy/` é encontrado), abre os painéis web no navegador, abre o **Flight Lab 3D** direto no **Modo Game** (Lobby de Avatar + Hall de Pontuação) e encerra os serviços iniciados automaticamente ao fechar o simulador.
+- **Tudo junto em Voo Livre (sem abrir direto no Modo Game):**
   ```sh
-  sis-simulator --web
+  sis-simulator --free
   ```
-- **Apenas Monitor Web no navegador + bridge (sem abrir o Godot):**
+- **Sem abrir abas no navegador / sem Academy:**
   ```sh
-  sis-simulator --no-flight --web
+  sis-simulator --no-web --no-academy
+  ```
+- **Apenas serviços web (Bridge + Monitor Web + Academy, sem abrir o Godot):**
+  ```sh
+  sis-simulator --no-flight
   ```
 - **Apenas Simulador 3D (voo somente no teclado, sem bridge do RC 2):**
   ```sh
@@ -33,9 +37,12 @@ Depois disso, escolha o modo de execução conforme a interface desejada:
   ```
 
 Opções úteis do `sis-simulator`:
-- `-w`, `--web`: abre o monitor web no navegador padrão (`http://127.0.0.1:8795`)
-- `--no-flight` (sinônimos `--bridge-only`, `--monitor`): inicia apenas a bridge e o servidor HTTP local sem abrir o Godot (adicione `--web` / `-w` para abrir a aba do navegador automaticamente)
-- `--no-bridge`: inicia apenas o simulador Godot (sem bridge do RC 2)
+- `-w`, `--web` / `--no-web`: abre (padrão) ou desativa a abertura automática dos painéis web no navegador
+- `--game` / `--free` (`--no-game`): inicia o Flight Lab direto no Modo Game (padrão) ou em Voo Livre
+- `--academy` / `--no-academy`: inicia/reutiliza (padrão) ou desativa o portal Academy (`:8796`)
+- `--academy-port PORTA` / `--academy-root DIR` / `--academy-mode MODO`: configura porta, diretório do pacote `academy/` e modo inicial (`local`, `course`, `game`, `demo`)
+- `--no-flight` (sinônimos `--bridge-only`, `--monitor`): inicia apenas os serviços web/bridge sem abrir o Godot
+- `--no-bridge`: inicia apenas o simulador Godot (e o Academy, se ativo) sem bridge do RC 2
 - `--scene CAMINHO.glb`: carrega um cenário GLB no Flight Lab
 - `--renderer gl_compatibility`: altera o renderer do Godot (padrão `forward_plus`)
 - `--toolbox NOME`: força execução da bridge no toolbox indicado (padrão `dji-rc2`)
