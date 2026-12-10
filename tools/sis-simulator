@@ -34,6 +34,11 @@ STICK_MODE=""
 ACTION="run"
 SCENE=""
 WORLD=""
+OP_MODE=""
+SCREEN_NUM=""
+WINDOW_MODE=""
+MAX_FPS=""
+QUALITY=""
 RENDERER="${FLIGHT_RENDERER:-}"
 RATE=""
 ENGINE_ROOT="${RC2_ENGINE_ROOT:-}"
@@ -76,6 +81,15 @@ Opcoes:
       --monitor             Sinonimo de --no-flight
       --no-bridge           Nao inicia a bridge do DJI RC 2
       --world ID            Inicia no mundo indicado (LEGACY, ARENA, PAMPA, FARM)
+      --parallel            Ativa modalidade Paralela (RC 2 independente de foco)
+      --station             Ativa modalidade Estacao dedicada
+      --conventional        Ativa modalidade Convencional
+      --screen N            Seleciona o monitor N (1, 2, ...) para exibicao
+      --fullscreen          Abre o Flight Lab em tela cheia
+      --windowed            Abre o Flight Lab em janela convencional
+      --maximized           Abre o Flight Lab em janela maximizada
+      --max-fps N           Limita taxa de quadros do Godot (ex.: 60; 0 = ilimitado)
+      --quality NIVEL       Qualidade grafica (baixa, media, alta)
       --scene CAMINHO       Carrega um cenario .glb (caminho convertido para absoluto)
       --renderer METODO     Renderer do Godot (ex.: forward_plus, gl_compatibility)
       --toolbox NOME        Forca execucao da bridge no toolbox (padrao: dji-rc2)
@@ -98,6 +112,7 @@ Exemplos:
   sis-simulator --no-web --no-academy
   sis-simulator --no-flight
   sis-simulator --no-bridge
+  sis-simulator --parallel --screen 2 --fullscreen --max-fps 60
   sis-simulator --scene ./cenarios/levantamento.glb --renderer gl_compatibility
 EOF
 }
@@ -194,6 +209,57 @@ while [[ $# -gt 0 ]]; do
       ;;
     --world=*)
       WORLD="$(printf '%s' "${1#--world=}" | tr '[:lower:]' '[:upper:]')"
+      shift
+      ;;
+    --parallel)
+      OP_MODE="--parallel"
+      shift
+      ;;
+    --station)
+      OP_MODE="--station"
+      shift
+      ;;
+    --conventional)
+      OP_MODE="--conventional"
+      shift
+      ;;
+    --screen)
+      require_value "$1" "$#"
+      SCREEN_NUM="$2"
+      shift 2
+      ;;
+    --screen=*)
+      SCREEN_NUM="${1#--screen=}"
+      shift
+      ;;
+    --fullscreen)
+      WINDOW_MODE="--fullscreen"
+      shift
+      ;;
+    --windowed)
+      WINDOW_MODE="--windowed"
+      shift
+      ;;
+    --maximized)
+      WINDOW_MODE="--maximized"
+      shift
+      ;;
+    --max-fps)
+      require_value "$1" "$#"
+      MAX_FPS="$2"
+      shift 2
+      ;;
+    --max-fps=*)
+      MAX_FPS="${1#--max-fps=}"
+      shift
+      ;;
+    --quality)
+      require_value "$1" "$#"
+      QUALITY="$2"
+      shift 2
+      ;;
+    --quality=*)
+      QUALITY="${1#--quality=}"
       shift
       ;;
     --scene)
@@ -842,6 +908,20 @@ if [[ "$IS_SMOKE_TEST" -eq 0 ]]; then
   fi
 fi
 
+if [[ -n "$SCREEN_NUM" ]]; then
+  if ! [[ "$SCREEN_NUM" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Erro: --screen exige um numero inteiro >= 1 (recebido: '$SCREEN_NUM')." >&2
+    exit 2
+  fi
+fi
+
+if [[ -n "$MAX_FPS" ]]; then
+  if ! [[ "$MAX_FPS" =~ ^[0-9]+$ ]] || [[ "$MAX_FPS" -gt 240 ]]; then
+    echo "Erro: --max-fps exige um numero inteiro entre 0 e 240 (recebido: '$MAX_FPS')." >&2
+    exit 2
+  fi
+fi
+
 if [[ -n "$WORLD" && "$IS_SMOKE_TEST" -eq 0 ]]; then
   has_world_arg=0
   for farg in "${FLIGHT_ARGS[@]}"; do
@@ -852,6 +932,23 @@ if [[ -n "$WORLD" && "$IS_SMOKE_TEST" -eq 0 ]]; then
   done
   if [[ "$has_world_arg" -eq 0 ]]; then
     FLIGHT_ARGS=("--world=${WORLD}" "${FLIGHT_ARGS[@]}")
+  fi
+fi
+if [[ "$IS_SMOKE_TEST" -eq 0 ]]; then
+  if [[ -n "$OP_MODE" ]]; then
+    FLIGHT_ARGS=("$OP_MODE" "${FLIGHT_ARGS[@]}")
+  fi
+  if [[ -n "$SCREEN_NUM" ]]; then
+    FLIGHT_ARGS=("--screen=${SCREEN_NUM}" "${FLIGHT_ARGS[@]}")
+  fi
+  if [[ -n "$WINDOW_MODE" ]]; then
+    FLIGHT_ARGS=("$WINDOW_MODE" "${FLIGHT_ARGS[@]}")
+  fi
+  if [[ -n "$MAX_FPS" ]]; then
+    FLIGHT_ARGS=("--max-fps=${MAX_FPS}" "${FLIGHT_ARGS[@]}")
+  fi
+  if [[ -n "$QUALITY" ]]; then
+    FLIGHT_ARGS=("--quality=${QUALITY}" "${FLIGHT_ARGS[@]}")
   fi
 fi
 if [[ -n "$SCENE" ]]; then

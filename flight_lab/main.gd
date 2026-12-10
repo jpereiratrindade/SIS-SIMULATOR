@@ -13,6 +13,8 @@ const SoundFX = preload("res://sound_fx.gd")
 const WorldLoader = preload("res://world_loader.gd")
 const OnboardCamera = preload("res://onboard_camera.gd")
 const MissionRuntime = preload("res://mission_runtime.gd")
+const OperationEnv = preload("res://operation_env.gd")
+const EnvUI = preload("res://env_ui.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -43,6 +45,9 @@ var sfx: SoundFX = SoundFX.new()
 var world_loader: WorldLoader = WorldLoader.new()
 var onboard_cam: OnboardCamera = OnboardCamera.new()
 var mission_rt: MissionRuntime = MissionRuntime.new()
+var op_env: OperationEnv = OperationEnv.new()
+var env_ui: EnvUI = EnvUI.new()
+var _sun: DirectionalLight3D
 
 var last_view := -1
 var orbit_angle := 0.0
@@ -112,7 +117,15 @@ var copilot_callout_timer := 0.0
 var local_game_mode := false
 var _local_mission_run := false
 var audio_out_pref := "hdmi"
+var _audio_arg_explicit := false
+var _cli_env_overrides: Dictionary = {}
 var _startup_world_arg := ""
+var _window_focused := true
+var _focus_override := -1
+var _frame_time_ms := 16.6
+var _screen_check_accum := 0.0
+var _last_screen_count := -1
+var _was_failsafe := false
 var _flight_trail: Array[Vector2] = []
 
 func _ready() -> void:
@@ -136,6 +149,7 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-50, -35, 0)
 	sun.shadow_enabled = true
 	add_child(sun)
+	_sun = sun
 	add_child(drone)
 	drone.add_child(body)
 	add_child(visuals)
@@ -147,21 +161,69 @@ func _ready() -> void:
 	camera.current = true
 	camera.far = 1200
 	camera.fov = 80
+	var is_smoke := "--smoke-test" in OS.get_cmdline_user_args()
+	if not is_smoke:
+		op_env.load_prefs()
 	if not _load_args():
 		get_tree().quit(2)
 		return
+	if not is_smoke:
+		op_env.apply_cli_overrides(_cli_env_overrides)
+		if not _audio_arg_explicit:
+			audio_out_pref = op_env.audio_out
+		else:
+			op_env.audio_out = audio_out_pref
 	if not _startup_world_arg.is_empty() and _startup_world_arg != current_world_id:
 		_apply_world(_startup_world_arg)
 		game.set_world_choice(_startup_world_arg)
 	drone.position = spawn
 	home_pos = spawn
 	_build_hud()
-	if "--smoke-test" in OS.get_cmdline_user_args():
+	if is_smoke:
 		call_deferred("_smoke_test")
 	else:
+		var pres := op_env.apply_presentation(_sun, get_viewport())
+		if not op_env.is_headless():
+			_last_screen_count = DisplayServer.get_screen_count()
+		if bool(pres.get("recovered", false)):
+			_toast(str(pres.get("reason", "Monitor recuperado para Monitor 1")))
 		sfx.configure_output(audio_out_pref)
 		if "--game" in OS.get_cmdline_user_args():
 			call_deferred("_enter_game_mode", false)
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_WM_WINDOW_FOCUS_IN:
+			_window_focused = true
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			_window_focused = false
+
+func _is_window_focused() -> bool:
+	if _focus_override == 0:
+		return false
+	if _focus_override == 1:
+		return true
+	if op_env.is_headless():
+		return _window_focused
+	var win := get_window()
+	if win != null and win.has_focus():
+		return true
+	return _window_focused
+
+func _process(delta: float) -> void:
+	_frame_time_ms = lerpf(_frame_time_ms, clampf(delta * 1000.0, 0.1, 250.0), 0.15)
+	if op_env.is_headless():
+		return
+	_screen_check_accum += delta
+	if _screen_check_accum >= 1.5:
+		_screen_check_accum = 0.0
+		var cnt := DisplayServer.get_screen_count()
+		if cnt != _last_screen_count:
+			_last_screen_count = cnt
+			var res := op_env.resolve_valid_screen(op_env.screen_index, cnt)
+			if bool(res.get("recovered", false)):
+				op_env.apply_presentation(_sun, get_viewport())
+				_toast(str(res.get("reason", "Monitor desconectado — recuperado para Monitor 1")))
 
 func _smoke_test() -> void:
 	if visuals.rotors.size() != 4 or not is_instance_valid(hud) or not is_instance_valid(visuals.gimbal_pivot) or not is_instance_valid(touch_ui) or not is_instance_valid(game_ui):
@@ -537,6 +599,9 @@ func _smoke_test() -> void:
 	game.hall.configure_paths(GameHall.DEFAULT_HALL_PATH, GameHall.DEFAULT_PROFILE_PATH)
 	game.hall.load_all()
 	_apply_academy_state({"operation_mode": "local", "operation_mode_label": "LOCAL", "scenario": "LIVRE", "experience_id": "", "session_id": ""}, true)
+	if not _test_parallel_exp01_a():
+		get_tree().quit(36)
+		return
 	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
 	for i in range(4):
@@ -559,7 +624,127 @@ func _smoke_test() -> void:
 	print("FLIGHT_WORLDS_EXP00_D_READY")
 	print("FLIGHT_SESSION_EXP00_A_READY")
 	print("FLIGHT_GAME_EXP01_A_READY")
+	print("FLIGHT_PARALLEL_EXP01_A_READY")
 	get_tree().quit(0)
+
+func _test_parallel_exp01_a() -> bool:
+	var smoke_env := "user://smoke_op_env.json"
+	var prev_photo := photo_count
+	source = "RC2"
+	rc.bridge_online = true
+	rc.valid = true
+	rc.last_fresh = Time.get_ticks_msec()
+	rc.axes = Vector4(0.3, 0.2, 0.4, 0.0)
+	_focus_override = 0
+
+	var c1 := op_env.evaluate_control_state(source, rc.fresh(), rc.bridge_online, rc.valid, _is_window_focused(), false, false, false)
+	if bool(c1["failsafe_disarm"]) or not bool(c1["allow_rc2_control"]) or not bool(c1["parallel_active"]) or bool(c1["allow_keyboard_flight"]) or bool(c1["allow_keyboard_shortcuts"]) or bool(c1["allow_keyboard_camera"]):
+		push_error("FLIGHT_PARALLEL_EVAL_FAILED")
+		return false
+	if _input_axes().distance_to(Vector4(0.3, 0.2, 0.4, 0.0)) > 0.001:
+		push_error("FLIGHT_PARALLEL_RC2_AXES_FAILED")
+		return false
+
+	armed = true
+	airborne = true
+	drone.position = Vector3(0.0, floor_y + 8.0, -10.0)
+	rth_active = true
+	rth_phase = "RETURN"
+	recording = true
+	_physics_process(0.05)
+	if not armed or not rth_active or not recording:
+		push_error("FLIGHT_PARALLEL_FOCUS_LOSS_BROKE_RC2")
+		return false
+
+	# Keyboard shortcuts & flight axes must be ignored when unfocused
+	var ev_k := InputEventKey.new()
+	ev_k.pressed = true
+	ev_k.physical_keycode = KEY_K
+	_unhandled_key_input(ev_k)
+	var ev_r := InputEventKey.new()
+	ev_r.pressed = true
+	ev_r.physical_keycode = KEY_R
+	_unhandled_key_input(ev_r)
+	if photo_count != prev_photo or not armed:
+		push_error("FLIGHT_PARALLEL_KEY_ISOLATION_FAILED")
+		return false
+
+	# Actual RC2 link loss triggers failsafe; reconnect must NOT auto-arm
+	rc.valid = false
+	rc.last_fresh = -1
+	_physics_process(0.05)
+	if armed or rth_active:
+		push_error("FLIGHT_PARALLEL_RC2_FAILSAFE_FAILED")
+		return false
+	rc.valid = true
+	rc.last_fresh = Time.get_ticks_msec()
+	_physics_process(0.05)
+	if armed:
+		push_error("FLIGHT_PARALLEL_AUTO_REARM_FAILED")
+		return false
+
+	# Keyboard mode keeps focus-loss failsafe and zeroes axes when unfocused
+	source = "TECLADO"
+	if _input_axes() != Vector4.ZERO:
+		push_error("FLIGHT_PARALLEL_KB_AXES_UNFOCUSED_FAILED")
+		return false
+	armed = true
+	airborne = true
+	rth_active = true
+	rth_phase = "RETURN"
+	_focus_override = 1
+	_physics_process(0.05)
+	if not armed:
+		push_error("FLIGHT_PARALLEL_KB_FOCUSED_FAILED")
+		return false
+	_focus_override = 0
+	_physics_process(0.05)
+	if armed or rth_active:
+		push_error("FLIGHT_PARALLEL_KB_FAILSAFE_FAILED")
+		return false
+
+	# Monitor fallback & preferences persistence
+	var rec_scr := op_env.resolve_valid_screen(1, 1)
+	if int(rec_scr["index"]) != 0 or not bool(rec_scr["recovered"]):
+		push_error("FLIGHT_PARALLEL_SCREEN_RECOVERY_FAILED")
+		return false
+	env_ui.open()
+	if not env_ui.is_open():
+		push_error("FLIGHT_PARALLEL_ENV_UI_OPEN_FAILED")
+		return false
+	env_ui.close()
+	var env_test := OperationEnv.new()
+	env_test.configure_path(smoke_env)
+	env_test.op_mode = "ESTACAO"
+	env_test.screen_index = 1
+	env_test.window_mode = "FULLSCREEN"
+	env_test.max_fps = 60
+	env_test.quality = "ALTA"
+	env_test.audio_out = "default"
+	env_test.save_prefs()
+	var env_reload := OperationEnv.new()
+	env_reload.configure_path(smoke_env)
+	env_reload.load_prefs()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(smoke_env))
+	if env_reload.op_mode != "ESTACAO" or env_reload.screen_index != 1 or env_reload.window_mode != "FULLSCREEN" or env_reload.max_fps != 60 or env_reload.quality != "ALTA" or env_reload.audio_out != "default":
+		push_error("FLIGHT_PARALLEL_PREFS_PERSIST_FAILED")
+		return false
+
+	_focus_override = -1
+	_window_focused = true
+	_was_failsafe = false
+	source = "RC2"
+	rc.bridge_online = false
+	rc.valid = false
+	rc.last_fresh = -1
+	rc.axes = Vector4.ZERO
+	armed = false
+	airborne = false
+	recording = false
+	rth_active = false
+	rth_phase = "IDLE"
+	Engine.max_fps = 0
+	return true
 
 func _load_args() -> bool:
 	for arg in OS.get_cmdline_user_args():
@@ -583,8 +768,29 @@ func _load_args() -> bool:
 			scene_name = path.get_file() + " (visual; sem colisão)"
 		elif arg.begins_with("--audio-out="):
 			audio_out_pref = arg.trim_prefix("--audio-out=").strip_edges().to_lower()
+			_audio_arg_explicit = true
 		elif arg.begins_with("--world="):
 			_startup_world_arg = arg.trim_prefix("--world=").strip_edges().to_upper()
+		elif arg == "--parallel":
+			_cli_env_overrides["op_mode"] = "PARALELA"
+		elif arg == "--station":
+			_cli_env_overrides["op_mode"] = "ESTACAO"
+		elif arg == "--conventional":
+			_cli_env_overrides["op_mode"] = "CONVENCIONAL"
+		elif arg.begins_with("--screen="):
+			var scr_raw := int(arg.trim_prefix("--screen=").strip_edges())
+			_cli_env_overrides["screen_index"] = maxi(0, scr_raw - 1)
+		elif arg == "--fullscreen":
+			_cli_env_overrides["window_mode"] = "FULLSCREEN"
+		elif arg == "--windowed":
+			_cli_env_overrides["window_mode"] = "WINDOWED"
+		elif arg == "--maximized":
+			_cli_env_overrides["window_mode"] = "MAXIMIZED"
+		elif arg.begins_with("--max-fps="):
+			var fps_raw := int(arg.trim_prefix("--max-fps=").strip_edges())
+			_cli_env_overrides["max_fps"] = clampi(fps_raw, 0, 240)
+		elif arg.begins_with("--quality="):
+			_cli_env_overrides["quality"] = arg.trim_prefix("--quality=").strip_edges().to_upper()
 
 	return true
 
@@ -594,6 +800,7 @@ func _build_hud() -> void:
 	layer.add_child(hud)
 	layer.add_child(touch_ui)
 	layer.add_child(game_ui)
+	layer.add_child(env_ui)
 	touch_ui.action_triggered.connect(_on_touch_action)
 	game_ui.play_requested.connect(_on_game_play_requested)
 	game_ui.resume_requested.connect(_on_game_resume_requested)
@@ -608,6 +815,15 @@ func _build_hud() -> void:
 	game_ui.menu_toggled.connect(_on_game_menu_toggled)
 	game_ui.hall_toggled.connect(_on_game_hall_toggled)
 	game_ui.exit_game_requested.connect(_exit_game_mode)
+	env_ui.op_mode_selected.connect(_on_env_op_mode_selected)
+	env_ui.screen_selected.connect(_on_env_screen_selected)
+	env_ui.window_mode_selected.connect(_on_env_window_mode_selected)
+	env_ui.max_fps_selected.connect(_on_env_max_fps_selected)
+	env_ui.quality_selected.connect(_on_env_quality_selected)
+	env_ui.source_selected.connect(_on_env_source_selected)
+	env_ui.audio_out_selected.connect(_on_env_audio_out_selected)
+	env_ui.refresh_screens_requested.connect(_on_env_refresh_screens)
+	env_ui.closed.connect(func() -> void: sfx.play_event("ui_select"))
 
 func _apply_avatar_visuals() -> void:
 	if game.active or mission_rt.active or game.phase == "LOBBY" or game.phase == "RESULTS":
@@ -808,6 +1024,8 @@ func _on_touch_action(action_name: String) -> void:
 	match action_name:
 		"toggle_game_mode":
 			_on_game_menu_toggled()
+		"toggle_env_ui":
+			_toggle_env_ui()
 		"cycle_world":
 			_cycle_world_local()
 		"next_scenario":
@@ -854,16 +1072,20 @@ func _toggle_arm() -> void:
 		_toast("MOTORES ARMADOS")
 
 func _handle_csc_toggle() -> void:
+	if game_ui.is_modal_open():
+		return
 	if armed:
 		if not airborne:
 			armed = false
 			rth_active = false
 			rth_phase = "IDLE"
 			flight_pause = false
+			sfx.play_event("disarm")
 			_toast("CSC: MOTORES DESARMADOS")
 	elif source == "RC2" and rc.fresh() and not ops.battery_empty:
 		armed = true
 		flight_pause = false
+		sfx.play_event("arm")
 		_toast("CSC: MOTORES ARMADOS")
 
 func _toggle_flight_pause() -> void:
@@ -1095,7 +1317,88 @@ func _execute_action(action: String, dry_run: bool = false) -> void:
 			_toast("SOM MUDO" if sfx.toggle_mute() else "SOM ATIVADO")
 		"cycle_audio_out":
 			var out_lbl := sfx.cycle_output_device()
+			audio_out_pref = "default" if out_lbl != "HDMI" else "hdmi"
+			op_env.audio_out = audio_out_pref
+			op_env.save_prefs()
 			_toast("SAÍDA DE ÁUDIO: " + out_lbl)
+
+func _toggle_env_ui() -> void:
+	if env_ui.is_open():
+		env_ui.close()
+	else:
+		if game_ui.is_modal_open():
+			game_ui.close_all()
+		env_ui.open()
+		sfx.play_event("ui_select")
+
+func _apply_and_save_env(toast_msg: String) -> void:
+	var pres := op_env.apply_presentation(_sun, get_viewport())
+	op_env.save_prefs()
+	if bool(pres.get("recovered", false)):
+		_toast(str(pres.get("reason", "Monitor recuperado para Monitor 1")))
+	elif not toast_msg.is_empty():
+		_toast(toast_msg)
+
+func _on_env_op_mode_selected(mode_id: String) -> void:
+	op_env.op_mode = mode_id if mode_id in OperationEnv.OP_MODES else "PARALELA"
+	if op_env.op_mode == "ESTACAO" and op_env.window_mode == "WINDOWED":
+		op_env.window_mode = "FULLSCREEN"
+	_apply_and_save_env("MODALIDADE: " + str(OperationEnv.OP_MODE_LABELS.get(op_env.op_mode, op_env.op_mode)))
+	sfx.play_event("ui_select")
+
+func _on_env_screen_selected(scr_idx: int) -> void:
+	op_env.screen_index = maxi(0, scr_idx)
+	if op_env.is_wayland() and op_env.window_mode != "FULLSCREEN":
+		_apply_and_save_env("MONITOR %d SELECIONADO (em Janela no Wayland use Super+Shift+←/→)" % (op_env.screen_index + 1))
+	else:
+		_apply_and_save_env("MONITOR %d SELECIONADO" % (op_env.screen_index + 1))
+	sfx.play_event("ui_select")
+
+func _on_env_window_mode_selected(win_mode: String) -> void:
+	op_env.window_mode = win_mode if win_mode in OperationEnv.WINDOW_MODES else "WINDOWED"
+	_apply_and_save_env("JANELA: " + str(OperationEnv.WINDOW_MODE_LABELS.get(op_env.window_mode, op_env.window_mode)))
+	sfx.play_event("ui_select")
+
+func _on_env_max_fps_selected(fps_limit: int) -> void:
+	op_env.max_fps = clampi(fps_limit, 0, 240)
+	_apply_and_save_env("LIMITE FPS: %s" % ("ILIMITADO" if op_env.max_fps == 0 else str(op_env.max_fps)))
+	sfx.play_event("ui_select")
+
+func _on_env_quality_selected(quality_id: String) -> void:
+	op_env.quality = quality_id if quality_id in OperationEnv.QUALITY_PRESETS else "MEDIA"
+	_apply_and_save_env("QUALIDADE: " + str(OperationEnv.QUALITY_LABELS.get(op_env.quality, op_env.quality)))
+	sfx.play_event("ui_select")
+
+func _on_env_source_selected(src_id: String) -> void:
+	if airborne:
+		_toast("POUSE ANTES DE TROCAR DISPOSITIVO")
+		return
+	var target_src := "TECLADO" if src_id == "TECLADO" else "RC2"
+	if source != target_src:
+		source = target_src
+		armed = false
+		flight_pause = false
+		rth_active = false
+		rth_phase = "IDLE"
+	_toast("CONTROLE: " + ("DJI RC 2" if source == "RC2" else "TECLADO"))
+	sfx.play_event("ui_select")
+
+func _on_env_audio_out_selected(audio_id: String) -> void:
+	audio_out_pref = "default" if audio_id == "default" else "hdmi"
+	op_env.audio_out = audio_out_pref
+	sfx.configure_output(audio_out_pref)
+	op_env.save_prefs()
+	_toast("SAÍDA DE ÁUDIO: " + sfx.output_device_label)
+	sfx.play_event("ui_select")
+
+func _on_env_refresh_screens() -> void:
+	var pres := op_env.apply_presentation(_sun, get_viewport())
+	var screens := op_env.list_screens()
+	if bool(pres.get("recovered", false)):
+		_toast(str(pres.get("reason", "Monitor recuperado para Monitor 1")))
+	else:
+		_toast("%d MONITOR(ES) DETECTADO(S)" % screens.size())
+	sfx.play_event("ui_select")
 
 func _sync_bridge_rc2() -> void:
 	if not rc.bridge_online or rc.rc2.is_empty():
@@ -1133,6 +1436,11 @@ func _sync_bridge_rc2() -> void:
 		ops.photo_interval_s = int(rc2.get("photo_interval_s", 0))
 		ops.camera_mode = str(rc2.get("camera_mode", "PHOTO"))
 		_seqs_initialized = true
+		return
+
+	if game_ui.is_modal_open():
+		for k in seq_keys:
+			_seen_seqs[k] = int(rc2.get(k, 0))
 		return
 
 	if int(rc2.get("flight_mode_seq", 0)) != int(_seen_seqs.get("flight_mode_seq", 0)):
@@ -1473,9 +1781,20 @@ func _sync_academy() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if not _is_window_focused():
+		return
 	if game_ui.is_text_editing():
 		if event.physical_keycode == KEY_ESCAPE:
 			game_ui.blur_text_input()
+		return
+	if event.physical_keycode == KEY_F8:
+		_toggle_env_ui()
+		return
+	if env_ui.is_open():
+		if event.physical_keycode == KEY_ESCAPE:
+			env_ui.close()
+		elif event.physical_keycode == KEY_F1:
+			hud.details = not hud.details
 		return
 	if game_ui.is_modal_open():
 		match event.physical_keycode:
@@ -1540,6 +1859,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _input_axes() -> Vector4:
 	if source == "RC2":
 		return rc.axes if rc.fresh() else Vector4.ZERO
+	if not _is_window_focused() or game_ui.is_modal_open() or env_ui.is_open() or game_ui.is_text_editing():
+		return Vector4.ZERO
 	return Vector4(
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)),
@@ -1591,6 +1912,17 @@ func _physics_process(dt: float) -> void:
 	_sync_academy()
 
 	var modal_open := game_ui.is_modal_open()
+	var win_focused := _is_window_focused()
+	var ctrl_state := op_env.evaluate_control_state(
+		source,
+		rc.fresh(),
+		rc.bridge_online,
+		rc.valid,
+		win_focused,
+		modal_open,
+		env_ui.is_open(),
+		game_ui.is_text_editing()
+	)
 
 	if status_toast_timer > 0.0:
 		status_toast_timer = maxf(0.0, status_toast_timer - dt)
@@ -1654,11 +1986,25 @@ func _physics_process(dt: float) -> void:
 				ops.critical_autoland = true
 				_toast("SINAL O4 PERDIDO: FAILSAFE POUSO")
 
-		if (source == "RC2" and not rc.fresh()) or not get_window().has_focus():
+		if bool(ctrl_state.get("failsafe_disarm", false)):
+			var fs_reason := str(ctrl_state.get("failsafe_reason", ""))
+			if not _was_failsafe:
+				if armed or airborne or rth_active:
+					if fs_reason == "KEYBOARD_FOCUS_LOST":
+						_toast("FOCO PERDIDO (TECLADO) — FAILSAFE ACIONADO")
+					elif fs_reason == "BRIDGE_OFFLINE":
+						_toast("BRIDGE OFFLINE — FAILSAFE ACIONADO")
+					else:
+						_toast("SINAL RC 2 PERDIDO — FAILSAFE ACIONADO")
+				_was_failsafe = true
 			armed = false
 			flight_pause = false
 			if rth_active:
 				_cancel_rth("RTH INTERROMPIDO (FAILSAFE)")
+		else:
+			if _was_failsafe and source == "RC2" and rc.fresh():
+				_toast("RC 2 RECONECTADO — REARME VIA CSC OU ESPAÇO")
+			_was_failsafe = false
 
 		var raw_sticks := _input_axes()
 		if ops.signal_pct <= 0.1:
@@ -1675,8 +2021,8 @@ func _physics_process(dt: float) -> void:
 				ops.interval_accum = 0.0
 				_capture_photo(false)
 
-		var dial_l: float = float(rc.dials.x) if (source == "RC2" and rc.fresh()) else 0.0
-		var dial_r: float = float(rc.dials.y) if (source == "RC2" and rc.fresh()) else 0.0
+		var dial_l: float = float(rc.dials.x) if bool(ctrl_state.get("allow_rc2_control", false)) else 0.0
+		var dial_r: float = float(rc.dials.y) if bool(ctrl_state.get("allow_rc2_control", false)) else 0.0
 		if dial_trigger_mode == "flick":
 			if absf(dial_l) >= 0.78:
 				_dial_l_extreme_t += dt
@@ -1693,8 +2039,9 @@ func _physics_process(dt: float) -> void:
 		else:
 			_dial_l_extreme_t = 0.0
 			_dial_r_extreme_t = 0.0
-		var key_gimbal := float(Input.is_physical_key_pressed(KEY_BRACKETRIGHT)) - float(Input.is_physical_key_pressed(KEY_BRACKETLEFT))
-		var key_zoom := float(Input.is_physical_key_pressed(KEY_EQUAL)) - float(Input.is_physical_key_pressed(KEY_MINUS))
+		var key_cam_allowed := bool(ctrl_state.get("allow_keyboard_camera", false))
+		var key_gimbal := (float(Input.is_physical_key_pressed(KEY_BRACKETRIGHT)) - float(Input.is_physical_key_pressed(KEY_BRACKETLEFT))) if key_cam_allowed else 0.0
+		var key_zoom := (float(Input.is_physical_key_pressed(KEY_EQUAL)) - float(Input.is_physical_key_pressed(KEY_MINUS))) if key_cam_allowed else 0.0
 		var gimbal_rate: float = (dial_l if absf(dial_l) > 0.06 else 0.0) + key_gimbal
 		var zoom_rate: float = (dial_r if absf(dial_r) > 0.06 else 0.0) + key_zoom
 		if gimbal_rate != 0.0:
@@ -1892,6 +2239,7 @@ func _physics_process(dt: float) -> void:
 			g_snap["target_label"] = "ANEL %d · %.0fm" % [int(g_snap.get("next_cp", 0)) + 1, float(g_snap.get("next_cp_dist", 0.0))]
 
 	modal_open = game_ui.is_modal_open()
+	var env_snap := op_env.get_snapshot()
 	var snap := {
 		"scene": scene_name,
 		"world_id": current_world_id,
@@ -1906,6 +2254,13 @@ func _physics_process(dt: float) -> void:
 		"airborne": airborne,
 		"fresh": rc.fresh(),
 		"valid": rc.valid,
+		"rc_bridge_online": rc.bridge_online,
+		"rc_link_reason": str(ctrl_state.get("rc_link_reason", "OK")),
+		"window_focused": win_focused,
+		"parallel_active": bool(ctrl_state.get("parallel_active", false)),
+		"env_open": env_ui.is_open(),
+		"frame_time_ms": _frame_time_ms,
+		"op_env": env_snap,
 		"packet": rc.last_packet,
 		"age": age,
 		"raw_axes": rc.axes,
@@ -2030,6 +2385,9 @@ func _physics_process(dt: float) -> void:
 		"camera": views[view],
 		"scenario": ops.scenario,
 		"rth_phase": rth_phase,
+		"window_focused": win_focused,
+		"parallel_active": bool(ctrl_state.get("parallel_active", false)),
+		"op_mode": op_env.op_mode,
 		"debrief": ops.debrief_text,
 		"game": g_snap,
 		"mission": m_snap,
@@ -2037,6 +2395,7 @@ func _physics_process(dt: float) -> void:
 	hud.update_display(snap)
 	touch_ui.update_state(snap)
 	game_ui.update_state(snap)
+	env_ui.update_state(snap)
 
 func _update_camera(dt: float) -> void:
 	var showcase := (game_ui.is_modal_open() and not airborne)

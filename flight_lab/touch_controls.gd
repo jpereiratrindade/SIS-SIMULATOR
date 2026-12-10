@@ -44,10 +44,11 @@ func _build_ui() -> void:
 	_left_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_left_box.add_theme_constant_override("separation", 6)
 	add_child(_left_box)
-	_left_box.add_child(_make_btn("home", "HOME (H)", "toggle_rth", 92.0, 28.0))
-	_left_box.add_child(_make_btn("pause", "PAUSE (P)", "flight_pause", 92.0, 28.0))
-	_left_box.add_child(_make_btn("mode", "MODO: NORM", "cycle_mode", 92.0, 28.0))
-	_left_box.add_child(_make_btn("world", "MUNDO: LEG", "cycle_world", 92.0, 28.0))
+	_left_box.add_child(_make_btn("home", "HOME (H)", "toggle_rth", 92.0, 26.0))
+	_left_box.add_child(_make_btn("pause", "PAUSE (P)", "flight_pause", 92.0, 26.0))
+	_left_box.add_child(_make_btn("mode", "MODO: NORM", "cycle_mode", 92.0, 26.0))
+	_left_box.add_child(_make_btn("world", "MUNDO: LEG", "cycle_world", 92.0, 26.0))
+	_left_box.add_child(_make_btn("env", "AMBIENTE (F8)", "toggle_env_ui", 92.0, 26.0))
 
 	_right_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_box.add_theme_constant_override("separation", 6)
@@ -66,13 +67,13 @@ func _layout() -> void:
 		visible = false
 		return
 	visible = true
-	_left_box.position = Vector2(16.0, clampf(h * 0.36, 96.0, h - 320.0))
+	_left_box.position = Vector2(16.0, clampf(h * 0.34, 86.0, h - 355.0))
 	_right_box.position = Vector2(w - 118.0, clampf(h * 0.34, 96.0, h - 250.0))
 
 func update_state(snap: Dictionary) -> void:
 	if not visible:
 		return
-	var modal_open := bool(snap.get("game_modal_open", false))
+	var modal_open := bool(snap.get("game_modal_open", false)) or bool(snap.get("env_open", false))
 	_left_box.visible = not modal_open
 	_right_box.visible = not modal_open
 	if modal_open:
@@ -106,6 +107,9 @@ func update_state(snap: Dictionary) -> void:
 
 	_buttons["mode"].text = "MODO: " + mode_str.substr(0, 4)
 	_buttons["world"].text = "MUNDO: " + str(snap.get("world_id", "LEGACY"))
+	var b_env: Button = _buttons["env"]
+	var par_on := bool(snap.get("parallel_active", false))
+	_style_btn(b_env, Color("10202b"), Color("59d9ef") if par_on else Color("2f4b5e"), Color("ffffff"))
 
 	var muted := bool(snap.get("sound_muted", false))
 	var b_sound: Button = _buttons["sound"]

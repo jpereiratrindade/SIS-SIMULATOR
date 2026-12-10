@@ -500,10 +500,12 @@ func _draw() -> void:
 	var bat_col := RED if bat_pct <= 15.0 else (AMBER if bat_pct <= 28.0 else GREEN)
 	_text(Vector2(sx + 362.0, 34), "BAT %3.0f%%" % bat_pct, 12, bat_col)
 	var src_str := str(data.get("source", "RC2"))
-	var link_col := GREEN if (src_str == "TECLADO" or live) else (AMBER if valid else RED)
-	var link_lbl := "TECLADO" if src_str == "TECLADO" else ("RC 2" if live else ("STALE" if valid else "SEM RC2"))
-	draw_circle(Vector2(w - 92.0, 29.0), 4.5, link_col)
-	_text(Vector2(w - 82.0, 34), link_lbl, 11, link_col)
+	var parallel_on := bool(data.get("parallel_active", false))
+	var link_col := CYAN if parallel_on else (GREEN if (src_str == "TECLADO" or live) else (AMBER if valid else RED))
+	var link_lbl := "TECLADO" if src_str == "TECLADO" else ("RC 2 • PARALELO" if parallel_on else ("RC 2" if live else ("STALE" if valid else "SEM RC2")))
+	var link_x := (w - 134.0) if parallel_on else (w - 92.0)
+	draw_circle(Vector2(link_x, 29.0), 4.5, link_col)
+	_text(Vector2(link_x + 10.0, 34), link_lbl, 11, link_col)
 
 	# FPV reticle
 	if str(data.get("camera", "")) == "FPV":
@@ -622,7 +624,12 @@ func _draw() -> void:
 		_text(Vector2(w - 240, 252), "C1: %s" % str(data.get("c1_action", "")), 10, MUTED, 212)
 		_text(Vector2(w - 240, 268), "C2: %s" % str(data.get("c2_action", "")), 10, MUTED, 212)
 		_text(Vector2(w - 240, 290), "Pacote: %s  •  %s" % [str(data.get("packet", -1)), str(data.get("age", "—"))], 11, MUTED)
-		_text(Vector2(w - 240, 310), "FPS: %s" % str(data.get("fps", 0)), 10, MUTED)
+		var op_env_d: Dictionary = data.get("op_env", {})
+		var lim_fps := int(op_env_d.get("max_fps", 60))
+		var lim_txt := "Livre" if lim_fps == 0 else "%d" % lim_fps
+		var scr_num := int(op_env_d.get("screen_number", 1))
+		var foc_txt := "ON" if bool(data.get("window_focused", true)) else "OFF"
+		_text(Vector2(w - 240, 310), "FPS: %s (%.1fms/%s) • M%d • Foco:%s" % [str(data.get("fps", 0)), float(data.get("frame_time_ms", 16.6)), lim_txt, scr_num, foc_txt], 10, CYAN if bool(data.get("parallel_active", false)) else MUTED, 224)
 		if trig_mode != "off":
 			var prefix := "FLICK" if trig_mode == "flick" else "BTN"
 			_text(Vector2(w - 240, 334), "%s R+: Foto • R-: REC" % prefix, 10, CYAN, 212)
@@ -631,7 +638,7 @@ func _draw() -> void:
 		_panel(Rect2(16, h - 52, w - 32, 38))
 		_text(
 			Vector2(26, h - 28),
-			"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  F6 Áudio  F7 Mundo  F4 Game  F5 Hall  F1 Diag",
+			"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  F6 Áudio  F7 Mundo  F8 Amb  F4 Game  F5 Hall  F1 Diag",
 			10,
 			INK,
 			w - 52

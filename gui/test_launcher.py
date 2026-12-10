@@ -66,6 +66,14 @@ exit 0
             "--no-flight",
             "--no-bridge",
             "--world",
+            "--parallel",
+            "--station",
+            "--screen",
+            "--fullscreen",
+            "--windowed",
+            "--maximized",
+            "--max-fps",
+            "--quality",
             "--scene",
             "--install",
             "--probe",
@@ -416,6 +424,98 @@ finally:
                 ext_srv.shutdown()
                 ext_srv.server_close()
                 ext_thread.join(timeout=2.0)
+
+    def test_parallel_presentation_flags_and_monitor_compat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            args_out = tmp_path / "godot_args.txt"
+            fake_godot = self._make_fake_godot(tmp_path, args_out)
+            env = os.environ.copy()
+            env["GODOT_BIN"] = str(fake_godot)
+
+            proc_par = subprocess.run(
+                [
+                    str(LAUNCHER),
+                    "--no-bridge",
+                    "--no-academy",
+                    "--no-web",
+                    "--parallel",
+                    "--screen",
+                    "2",
+                    "--fullscreen",
+                    "--max-fps",
+                    "60",
+                    "--quality",
+                    "alta",
+                ],
+                cwd=str(tmp_path),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_par.returncode, 0, proc_par.stderr)
+            recorded_par = args_out.read_text(encoding="utf-8").splitlines()
+            for expected in ("--parallel", "--screen=2", "--fullscreen", "--max-fps=60", "--quality=alta"):
+                self.assertIn(expected, recorded_par)
+
+            args_out.unlink()
+            proc_sta = subprocess.run(
+                [
+                    str(LAUNCHER),
+                    "--no-bridge",
+                    "--no-academy",
+                    "--no-web",
+                    "--station",
+                    "--windowed",
+                    "--max-fps=30",
+                ],
+                cwd=str(tmp_path),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_sta.returncode, 0, proc_sta.stderr)
+            recorded_sta = args_out.read_text(encoding="utf-8").splitlines()
+            for expected in ("--station", "--windowed", "--max-fps=30"):
+                self.assertIn(expected, recorded_sta)
+
+            args_out.unlink()
+            proc_bad_screen = subprocess.run(
+                [str(LAUNCHER), "--no-bridge", "--no-academy", "--no-web", "--screen", "0"],
+                cwd=str(tmp_path),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc_bad_screen.returncode, 0)
+            self.assertIn("--screen", proc_bad_screen.stderr)
+
+            proc_bad_fps = subprocess.run(
+                [str(LAUNCHER), "--no-bridge", "--no-academy", "--no-web", "--max-fps", "abc"],
+                cwd=str(tmp_path),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc_bad_fps.returncode, 0)
+            self.assertIn("--max-fps", proc_bad_fps.stderr)
+
+            # Existing --monitor flag remains a synonym for --no-flight (does not start Godot)
+            proc_monitor = subprocess.run(
+                [str(LAUNCHER), "--monitor", "--no-bridge", "--no-academy", "--no-web"],
+                cwd=str(tmp_path),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_monitor.returncode, 2)
+            self.assertIn("--no-flight", proc_monitor.stderr)
+            self.assertFalse(args_out.exists())
 
 
 if __name__ == "__main__":
