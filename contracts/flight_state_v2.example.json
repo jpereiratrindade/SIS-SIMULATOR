@@ -1,0 +1,22 @@
+{
+  "status": "ok",
+  "version": "WORLDS-EXP00-A",
+  "operation_mode": "demo",
+  "operation_mode_label": "DEMONSTRAÇÃO",
+  "command_seq": 1,
+  "scenario": "LIVRE",
+  "mission_title": "SISTER Arena · Meu primeiro voo",
+  "mission_goal": "Exploração inicial em pista limpa 100x100 m para decolagem, pairado estacionário e pouso.",
+  "course_title": "",
+  "student_alias": "",
+  "game_time_limit_s": 180,
+  "copilot": {"seq": 0, "kind": "", "value": "", "message": ""},
+  "contract_version": 2,
+  "command_id": "3f8d4e3a-9959-4f18-9ae8-278068eef4e1",
+  "session_id": "0239da12-5034-4788-a44e-6d8be50e5c8f",
+  "world_id": "ARENA",
+  "world_revision": 1,
+  "experience_id": "ARENA-DEMO-001",
+  "experience_revision": 1,
+  "session_state": "requested"
+}

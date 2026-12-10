@@ -33,6 +33,7 @@ PROBE=0
 STICK_MODE=""
 ACTION="run"
 SCENE=""
+WORLD=""
 RENDERER="${FLIGHT_RENDERER:-}"
 RATE=""
 ENGINE_ROOT="${RC2_ENGINE_ROOT:-}"
@@ -74,6 +75,7 @@ Opcoes:
       --bridge-only         Sinonimo de --no-flight
       --monitor             Sinonimo de --no-flight
       --no-bridge           Nao inicia a bridge do DJI RC 2
+      --world ID            Inicia no mundo indicado (LEGACY, ARENA, PAMPA, FARM)
       --scene CAMINHO       Carrega um cenario .glb (caminho convertido para absoluto)
       --renderer METODO     Renderer do Godot (ex.: forward_plus, gl_compatibility)
       --toolbox NOME        Forca execucao da bridge no toolbox (padrao: dji-rc2)
@@ -183,6 +185,15 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-bridge)
       RUN_BRIDGE=0
+      shift
+      ;;
+    --world)
+      require_value "$1" "$#"
+      WORLD="$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')"
+      shift 2
+      ;;
+    --world=*)
+      WORLD="$(printf '%s' "${1#--world=}" | tr '[:lower:]' '[:upper:]')"
       shift
       ;;
     --scene)
@@ -672,7 +683,7 @@ start_academy() {
   : >"$ACADEMY_LOGFILE"
 
   local py_path="$academy_dir${PYTHONPATH:+:$PYTHONPATH}"
-  local launch_cmd=(env "PYTHONPATH=$py_path" sh -c 'echo $$ > "$1"; shift; exec python3 -m academy "$@"' _ "$ACADEMY_PIDFILE" "${academy_args[@]}")
+  local launch_cmd=(env "PYTHONPATH=$py_path" sh -c 'echo $$ > "$1"; cd "$2" || exit 1; shift 2; exec python3 -m academy "$@"' _ "$ACADEMY_PIDFILE" "$academy_dir" "${academy_args[@]}")
 
   if [[ "$DEBUG" -eq 1 ]]; then
     "${launch_cmd[@]}" </dev/null > >(tee -a "$ACADEMY_LOGFILE") 2>&1 &
@@ -831,6 +842,18 @@ if [[ "$IS_SMOKE_TEST" -eq 0 ]]; then
   fi
 fi
 
+if [[ -n "$WORLD" && "$IS_SMOKE_TEST" -eq 0 ]]; then
+  has_world_arg=0
+  for farg in "${FLIGHT_ARGS[@]}"; do
+    if [[ "$farg" == --world=* || "$farg" == "--world" ]]; then
+      has_world_arg=1
+      break
+    fi
+  done
+  if [[ "$has_world_arg" -eq 0 ]]; then
+    FLIGHT_ARGS=("--world=${WORLD}" "${FLIGHT_ARGS[@]}")
+  fi
+fi
 if [[ -n "$SCENE" ]]; then
   FLIGHT_ARGS=("--scene=$SCENE" "${FLIGHT_ARGS[@]}")
 fi

@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0",
+  "worlds": [
+    {
+      "world_id": "LEGACY",
+      "revision": 1,
+      "title": "Campo de Treinamento Original",
+      "description": "Ambiente experimental procedural original com heliponto, torre de 14 m, cabos aéreos, cerca oeste e biruta.",
+      "implementation": "res://worlds/legacy/world.gd",
+      "coordinate_system": "godot_local_y_up_m",
+      "bounds_m": {"min": [-200.0, 0.0, -200.0], "max": [200.0, 120.0, 200.0]},
+      "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
+      "capabilities": ["flight", "photo", "flat_ground", "obstacles", "checkpoints"],
+      "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH", "FALHA_GNSS", "BATERIA_CRITICA", "VLOS_NOSE_IN"],
+      "targets": [],
+      "status": "ready"
+    },
+    {
+      "world_id": "ARENA",
+      "revision": 1,
+      "title": "SISTER Arena",
+      "description": "Arena de treinamento recreativo 100x100 m com pista demarcada, perímetro sinalizado e corredor limpo para circuitos.",
+      "implementation": "res://worlds/arena/world.gd",
+      "coordinate_system": "godot_local_y_up_m",
+      "bounds_m": {"min": [-50.0, 0.0, -50.0], "max": [50.0, 60.0, 50.0]},
+      "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
+      "capabilities": ["flight", "photo", "flat_ground", "arena_pad", "checkpoints"],
+      "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH", "FALHA_GNSS"],
+      "targets": [],
+      "status": "ready"
+    },
+    {
+      "world_id": "PAMPA",
+      "revision": 1,
+      "title": "Horizontes do Pampa",
+      "description": "Paisagem campestre sul-brasileira com potreiros, açude visual não pousável, referências campeiras e 17 bovinos identificáveis.",
+      "implementation": "res://worlds/pampa/world.gd",
+      "coordinate_system": "godot_local_y_up_m",
+      "bounds_m": {"min": [-200.0, 0.0, -200.0], "max": [200.0, 80.0, 200.0]},
+      "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
+      "capabilities": ["flight", "photo", "flat_ground", "targets", "no_land_zones", "photo_validation", "landing_event"],
+      "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH"],
+      "targets": [
+        {"id": "bovine_017", "type": "bovine", "label": "Bovino com pelagem escura e marca clara"}
+      ],
+      "status": "ready"
+    },
+    {
+      "world_id": "FARM",
+      "revision": 1,
+      "title": "Fazenda Experimental",
+      "description": "Ambiente rural sintético com 6 parcelas agrícolas demarcadas (plot_01..plot_06), caminhos de serviço, galpão, mangueira e heliponto.",
+      "implementation": "res://worlds/farm/world.gd",
+      "coordinate_system": "godot_local_y_up_m",
+      "bounds_m": {"min": [-200.0, 0.0, -200.0], "max": [200.0, 80.0, 200.0]},
+      "home": {"position_m": [0.0, 0.25, 0.0], "heading_deg": 0.0},
+      "capabilities": ["flight", "photo", "flat_ground", "plots", "nadir_capture", "photo_validation", "landing_event"],
+      "compatible_scenarios": ["LIVRE", "INSPECAO_FOTO", "VENTO_RTH"],
+      "targets": [
+        {"id": "plot_01", "type": "plot", "label": "Parcela 01 · Milho irrigado (T1)"},
+        {"id": "plot_02", "type": "plot", "label": "Parcela 02 · Soja cobertura (T2)"},
+        {"id": "plot_03", "type": "plot", "label": "Parcela 03 · Pastagem nativa (T3)"},
+        {"id": "plot_04", "type": "plot", "label": "Parcela 04 · Preparo mínimo (T4)"},
+        {"id": "plot_05", "type": "plot", "label": "Parcela 05 · Trigo ciclo curto (T5)"},
+        {"id": "plot_06", "type": "plot", "label": "Parcela 06 · Consórcio forrageiro (T6)"}
+      ],
+      "status": "ready"
+    }
+  ]
+}

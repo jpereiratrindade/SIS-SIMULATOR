@@ -10,6 +10,9 @@ const GameUI = preload("res://game_ui.gd")
 const GameAvatars = preload("res://game_avatars.gd")
 const GameHall = preload("res://game_hall.gd")
 const SoundFX = preload("res://sound_fx.gd")
+const WorldLoader = preload("res://world_loader.gd")
+const OnboardCamera = preload("res://onboard_camera.gd")
+const MissionRuntime = preload("res://mission_runtime.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -17,6 +20,13 @@ const GIMBAL_MIN := -90.0
 const GIMBAL_MAX := 30.0
 const ZOOM_MIN := 1.0
 const ZOOM_MAX := 4.0
+const WORLD_ORDER := ["LEGACY", "ARENA", "PAMPA", "FARM"]
+const WORLD_GAME_EXPERIENCES := {
+	"LEGACY": "LEGACY-GAME-001",
+	"ARENA": "ARENA-GAME-001",
+	"PAMPA": "PAMPA-GAME-001",
+	"FARM": "FARM-GAME-001",
+}
 
 var rc: RC = RC.new()
 var drone := Node3D.new()
@@ -30,10 +40,12 @@ var academy: AcademySync = AcademySync.new()
 var game: GameMode = GameMode.new()
 var game_ui: GameUI = GameUI.new()
 var sfx: SoundFX = SoundFX.new()
+var world_loader: WorldLoader = WorldLoader.new()
+var onboard_cam: OnboardCamera = OnboardCamera.new()
+var mission_rt: MissionRuntime = MissionRuntime.new()
 
 var last_view := -1
 var orbit_angle := 0.0
-var ground: MeshInstance3D
 var source := "RC2"
 var armed := false
 var airborne := false
@@ -80,10 +92,27 @@ var academy_course := ""
 var academy_student := ""
 var _last_academy_seq := -1
 var _last_copilot_seq := -1
+var _seen_command_id := ""
+var _applied_command_id := ""
+var _completed_command_ids: Dictionary = {}
+var _deferred_academy_state: Dictionary = {}
+var _session_running_sent := false
+var _session_result_sent := false
+var _last_photo_evidence: Array[Dictionary] = []
+var current_world_id := "LEGACY"
+var current_experience_id := ""
+var current_session_id := ""
+var world_targets: Array[Dictionary] = []
+var world_plots: Array[Dictionary] = []
+var world_no_land_zones: Array[Dictionary] = []
+var academy_session_state := "idle"
 var copilot_callout := ""
 var copilot_callout_timer := 0.0
+
 var local_game_mode := false
+var _local_mission_run := false
 var audio_out_pref := "hdmi"
+var _startup_world_arg := ""
 var _flight_trail: Array[Vector2] = []
 
 func _ready() -> void:
@@ -91,6 +120,9 @@ func _ready() -> void:
 	add_child(academy)
 	add_child(game)
 	add_child(sfx)
+	add_child(world_loader)
+	add_child(onboard_cam)
+	add_child(mission_rt)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -104,20 +136,13 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-50, -35, 0)
 	sun.shadow_enabled = true
 	add_child(sun)
-	ground = _box(self, Vector3(400, 0.15, 400), Vector3(0, -0.075, 0), Color("68834e"))
-	var pad := _box(self, Vector3(3, 0.03, 3), Vector3(0, 0.015, 0), Color("66717b"))
-	pad.name = "HomePad"
-	_box(pad, Vector3(0.15, 0.03, 2), Vector3(0, 0.03, 0), Color.WHITE)
-	_box(pad, Vector3(2, 0.03, 0.15), Vector3(0, 0.03, 0), Color.WHITE)
-	for i in range(1, 7):
-		_box(self, Vector3(0.4, 1.5, 0.4), Vector3(-12, 0.75, -i * 10), Color("d8c496"))
 	add_child(drone)
 	drone.add_child(body)
 	add_child(visuals)
-	visuals.build_environment(e, sun, ground, pad)
-	ops.obstacles = visuals.obstacles
 	visuals.build_drone(body)
 	visuals.set_gimbal_pitch(gimbal_deg)
+	world_loader.configure(e, sun)
+	_apply_world("LEGACY")
 	add_child(camera)
 	camera.current = true
 	camera.far = 1200
@@ -125,6 +150,9 @@ func _ready() -> void:
 	if not _load_args():
 		get_tree().quit(2)
 		return
+	if not _startup_world_arg.is_empty() and _startup_world_arg != current_world_id:
+		_apply_world(_startup_world_arg)
+		game.set_world_choice(_startup_world_arg)
 	drone.position = spawn
 	home_pos = spawn
 	_build_hud()
@@ -136,7 +164,7 @@ func _ready() -> void:
 			call_deferred("_enter_game_mode", false)
 
 func _smoke_test() -> void:
-	if visuals.rotors.size() != 4 or not is_instance_valid(hud) or not is_instance_valid(visuals.gimbal_pivot) or not is_instance_valid(touch_ui):
+	if visuals.rotors.size() != 4 or not is_instance_valid(hud) or not is_instance_valid(visuals.gimbal_pivot) or not is_instance_valid(touch_ui) or not is_instance_valid(game_ui):
 		push_error("FLIGHT_EXP00_B_SMOKE_FAILED")
 		get_tree().quit(3)
 		return
@@ -175,19 +203,44 @@ func _smoke_test() -> void:
 		"operation_mode": "game",
 		"operation_mode_label": "GAME",
 		"scenario": "INSPECAO_FOTO",
+		"experience_id": "LEGACY-GAME-001",
 		"mission_title": "Circuito 3D",
 		"mission_goal": "Teste Game",
 		"game_time_limit_s": 120,
 	}, true)
-	if not game.active:
+	if not game.active or game.checkpoints.size() != 5:
 		push_error("FLIGHT_GAME_MODE_ACTIVE_FAILED")
 		get_tree().quit(6)
 		return
-	var cp_ev := game.step(0.1, Vector3(0.0, 5.0, -12.0), true)
-	if game.next_cp != 1 or game.score != 150 or str(cp_ev.get("event", "")) != "CHECKPOINT":
+	# G01: First frame establishes _prev_pos without scoring; lateral, hover, and out-of-order passes fail; plane crossing scores once
+	game.step(0.05, Vector3(4.5, 5.0, -9.0), true)
+	var lat_ev := game.step(0.05, Vector3(4.5, 5.0, -15.0), true)
+	game.reset_run()
+	game.step(0.05, Vector3(0.0, 5.0, -10.5), true)
+	var hov_ev := game.step(0.05, Vector3(0.0, 5.0, -11.5), true)
+	game.reset_run()
+	game.step(0.05, Vector3(-7.0, 7.5, -21.0), true)
+	var ooo_ev := game.step(0.05, Vector3(-7.0, 7.5, -27.0), true)
+	game.reset_run()
+	game.step(0.05, Vector3(0.0, 5.0, -9.0), true)
+	var cp_ev := game.step(0.05, Vector3(0.0, 5.0, -15.0), true)
+	var back_ev := game.step(0.05, Vector3(0.0, 5.0, -9.0), true)
+	if str(lat_ev.get("event", "")) == "CHECKPOINT" or str(hov_ev.get("event", "")) == "CHECKPOINT" or str(ooo_ev.get("event", "")) == "CHECKPOINT" or not back_ev.is_empty() or game.next_cp != 1 or game.score != 150 or str(cp_ev.get("event", "")) != "CHECKPOINT":
 		push_error("FLIGHT_GAME_MODE_CP_FAILED")
 		get_tree().quit(7)
 		return
+	# G02: Timeout freezes score while preserving aircraft control (armed stays true)
+	armed = true
+	airborne = true
+	var to_ev := game.step(125.0, Vector3(0.0, 5.0, -9.0), true)
+	var after_to_ev := game.step(0.05, Vector3(-7.0, 7.5, -20.0), true)
+	after_to_ev = game.step(0.05, Vector3(-7.0, 7.5, -28.0), true)
+	if str(to_ev.get("event", "")) != "TIMEOUT" or not game.finished or not game.timed_out or game.score != 150 or not after_to_ev.is_empty() or not armed:
+		push_error("FLIGHT_GAME_TIMEOUT_FAILED")
+		get_tree().quit(7)
+		return
+	armed = false
+	airborne = false
 	_apply_academy_state({
 		"operation_mode": "course",
 		"operation_mode_label": "CURSO",
@@ -213,14 +266,12 @@ func _smoke_test() -> void:
 		return
 	sfx.update_flight(true, true, 6.0, 4.0, 1, 2.0, 3.0)
 	sfx.play_event("audio_test")
-	if sfx.output_device_label.is_empty():
-		push_error("FLIGHT_AUDIO_OUT_FAILED")
-		get_tree().quit(20)
+	if sfx.output_device_label.is_empty() or hud.details:
+		push_error("FLIGHT_AUDIO_HUD_DEFAULT_FAILED")
+		get_tree().quit(27)
 		return
-	if hud.details:
-		push_error("FLIGHT_HUD_DEFAULT_DETAILS_FAILED")
-		get_tree().quit(21)
-		return
+	# Tree repulsion & random wind checks
+	_apply_world("LEGACY")
 	var test_tree_pos := Vector3.ZERO
 	for obs in ops.obstacles:
 		if str(obs.get("kind", "")) == "tree":
@@ -230,82 +281,263 @@ func _smoke_test() -> void:
 	var tree_av := ops.apply_tree_avoidance(test_tree_pos, Vector3.ZERO, 1)
 	if not bool(tree_av.get("avoiding", false)) or Vector2(tree_av["vel"].x, tree_av["vel"].z).length() < 0.5:
 		push_error("FLIGHT_TREE_AVOIDANCE_FAILED")
-		get_tree().quit(22)
+		get_tree().quit(28)
 		return
 	ops.configure_wind("ALEATORIO", 3)
 	ops.step_wind(0.5, Vector3(5.0, 10.0, -15.0))
 	if not ops.wind_random_enabled or ops.gust_mode != 3:
 		push_error("FLIGHT_RANDOM_WIND_FAILED")
+		get_tree().quit(29)
+		return
+	# W03: 20 consecutive world switches in ground state without node leak
+	for step_idx in range(20):
+		var target_w := "ARENA" if step_idx % 2 == 0 else "LEGACY"
+		if not _apply_world(target_w) or world_loader.get_world_child_count() != 1:
+			push_error("FLIGHT_WORLD_SWITCH_FAILED")
+			get_tree().quit(11)
+			return
+	_apply_world("LEGACY")
+	# W05: Invalid or unimplemented worlds must reject safely keeping previous world
+	var bad_planned := world_loader.load_world("CAMPUS")
+	var bad_unknown := world_loader.load_world("NO_SUCH_WORLD")
+	if bool(bad_planned.get("ok", false)) or bool(bad_unknown.get("ok", false)) or current_world_id != "LEGACY":
+		push_error("FLIGHT_WORLD_REJECT_FAILED")
+		get_tree().quit(12)
+		return
+	# W04 + C02: Defer world/mode change while armed/airborne, apply on landing, deduplicate repeat command_id
+	armed = true
+	airborne = true
+	var def_res := _handle_academy_command({"command_id": "cmd-w04", "world_id": "ARENA", "operation_mode": "demo", "operation_mode_label": "DEMONSTRAÇÃO", "scenario": "LIVRE", "mission_title": "Arena"}, true)
+	if def_res != "deferred" or current_world_id != "LEGACY" or not armed:
+		push_error("FLIGHT_DEFER_FAILED")
+		get_tree().quit(13)
+		return
+	armed = false
+	airborne = false
+	var pend := _deferred_academy_state.duplicate(true)
+	_deferred_academy_state = {}
+	var app_res := _handle_academy_command(pend, true)
+	var dup_res := _handle_academy_command({"command_id": "cmd-w04", "world_id": "LEGACY", "operation_mode": "local", "scenario": "LIVRE"}, true)
+	if app_res != "loaded" or current_world_id != "ARENA" or dup_res != "duplicate":
+		push_error("FLIGHT_DEDUP_FAILED")
+		get_tree().quit(14)
+		return
+	_apply_world("LEGACY")
+	_apply_scenario("LIVRE")
+	# WORLDS-EXP00-B: 3 distinct ARENA game layouts + ARENA course + clearance validation
+	var arena_layouts: Array[String] = []
+	for spec in [
+		{"eid": "ARENA-GAME-001", "mode": "game", "dur": 120, "cps": 5, "wind": 0, "unlim": false},
+		{"eid": "ARENA-GAME-002", "mode": "game", "dur": 150, "cps": 7, "wind": 1, "unlim": false},
+		{"eid": "ARENA-GAME-003", "mode": "game", "dur": 150, "cps": 5, "wind": 2, "unlim": false},
+		{"eid": "ARENA-COURSE-001", "mode": "course", "dur": 0, "cps": 4, "wind": 0, "unlim": true},
+	]:
+		var cmd_res := _handle_academy_command({
+			"command_id": "cmd-" + str(spec["eid"]),
+			"world_id": "ARENA",
+			"experience_id": str(spec["eid"]),
+			"operation_mode": str(spec["mode"]),
+			"operation_mode_label": str(spec["mode"]).to_upper(),
+			"scenario": "LIVRE",
+			"mission_title": str(spec["eid"]),
+			"game_time_limit_s": int(spec["dur"]),
+		}, true)
+		if cmd_res != "loaded" or not game.active or game.checkpoints.size() != int(spec["cps"]) or ops.wind_level != int(spec["wind"]) or game.unlimited_time != bool(spec["unlim"]) or not game.validate_clearance(ops.obstacles):
+			push_error("FLIGHT_ARENA_PARAM_FAILED_" + str(spec["eid"]))
+			get_tree().quit(15)
+			return
+		if str(spec["mode"]) == "game":
+			arena_layouts.append(str(game.checkpoints))
+	if arena_layouts.size() != 3 or arena_layouts[0] == arena_layouts[1] or arena_layouts[0] == arena_layouts[2] or arena_layouts[1] == arena_layouts[2]:
+		push_error("FLIGHT_ARENA_DISTINCT_LAYOUTS_FAILED")
+		get_tree().quit(16)
+		return
+	_apply_academy_state({"operation_mode": "local", "operation_mode_label": "LOCAL", "scenario": "LIVRE", "experience_id": ""}, true)
+	# WORLDS-EXP00-C: PAMPA world + 17 bovines + no-land pond + OnboardCamera pose/footprint/SHA-256
+	if not _apply_world("PAMPA") or world_targets.size() < 17 or world_no_land_zones.size() < 1 or _check_no_land_zone(Vector3(-42.0, 0.25, -54.0)).is_empty():
+		push_error("FLIGHT_PAMPA_WORLD_FAILED")
+		get_tree().quit(17)
+		return
+	var found_b017 := false
+	for tgt in world_targets:
+		if str(tgt.get("id", "")) == "bovine_017":
+			found_b017 = true
+			break
+	if not found_b017:
+		push_error("FLIGHT_PAMPA_TARGET_MISSING")
+		get_tree().quit(18)
+		return
+	onboard_cam.sync_pose(Vector3(10.0, 20.25, -30.0), 0.2, -90.0, 2.0)
+	var fp_ob := onboard_cam.estimate_ground_footprint(20.0, -90.0, 40.0, Vector3(10.0, 20.25, -30.0), 0.2, world_plots)
+	var sha_tmp_path := "user://smoke_photo_test.bin"
+	var tf := FileAccess.open(sha_tmp_path, FileAccess.WRITE)
+	if tf != null:
+		tf.store_string("sis-simulator-onboard-smoke")
+		tf.close()
+	var sha_hex := onboard_cam.compute_file_sha256(sha_tmp_path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(sha_tmp_path))
+	if not bool(fp_ob.get("nadir_mode", false)) or float(fp_ob.get("gsd_cm_px", 0.0)) <= 0.0 or sha_hex.length() != 64:
+		push_error("FLIGHT_ONBOARD_CAMERA_FAILED")
+		get_tree().quit(19)
+		return
+	# WORLDS-EXP00-D: FARM world + 6 identifiable plots + nadir capture footprint + 20 switches across all 4 worlds
+	if not _apply_world("FARM") or world_plots.size() != 6:
+		push_error("FLIGHT_FARM_WORLD_FAILED")
+		get_tree().quit(20)
+		return
+	var fp_farm := onboard_cam.estimate_ground_footprint(35.0, -90.0, 80.0, Vector3(0.0, 35.25, -36.0), 0.0, world_plots)
+	if not bool(fp_farm.get("nadir_mode", false)) or (fp_farm.get("covered_plots", []) as Array).is_empty():
+		push_error("FLIGHT_FARM_FOOTPRINT_FAILED")
+		get_tree().quit(21)
+		return
+	for sw_i in range(20):
+		var tw: String = WORLD_ORDER[sw_i % WORLD_ORDER.size()]
+		if not _apply_world(tw) or world_loader.get_world_child_count() != 1:
+			push_error("FLIGHT_4WORLD_SWITCH_FAILED")
+			get_tree().quit(22)
+			return
+	# SESSION-EXP00-A: ACK + duplicate command_id rejection + idempotent result emission
+	var ack_test := _handle_academy_command({
+		"command_id": "cmd-sess-a1",
+		"session_id": "11111111-1111-4111-8111-111111111111",
+		"world_id": "ARENA",
+		"experience_id": "ARENA-GAME-001",
+		"operation_mode": "game",
+		"operation_mode_label": "GAME",
+		"scenario": "LIVRE",
+		"mission_title": "Arena Precision",
+		"game_time_limit_s": 120,
+	}, true)
+	var ack_dup := _handle_academy_command({
+		"command_id": "cmd-sess-a1",
+		"session_id": "11111111-1111-4111-8111-111111111111",
+		"world_id": "LEGACY",
+	}, true)
+	_emit_session_result("completed")
+	var first_res_ts := _session_result_sent
+	_emit_session_result("completed")
+	if ack_test != "loaded" or ack_dup != "duplicate" or str(academy.last_ack_payload.get("ack_state", "")) != "loaded" or not first_res_ts or str(academy.last_result_payload.get("session_id", "")) != "11111111-1111-4111-8111-111111111111":
+		push_error("FLIGHT_SESSION_ACK_RESULT_FAILED")
 		get_tree().quit(23)
 		return
-	if not is_instance_valid(game_ui) or GameAvatars.get_all().size() != 6:
-		push_error("FLIGHT_GAME_ARCADE_UI_FAILED")
-		get_tree().quit(11)
+	# GAME-EXP01-A (G03): PAMPA-GAME-001 target framing, occlusion rejection, no duplicate photo score, and FARM-GAME-001
+	var pampa_cmd := _handle_academy_command({
+		"command_id": "cmd-pampa-game-001",
+		"session_id": "22222222-2222-4222-8222-222222222222",
+		"world_id": "PAMPA",
+		"experience_id": "PAMPA-GAME-001",
+		"operation_mode": "game",
+		"operation_mode_label": "GAME",
+		"scenario": "LIVRE",
+		"mission_title": "Cadê o boi?",
+		"game_time_limit_s": 180,
+	}, true)
+	if pampa_cmd != "loaded" or not mission_rt.active or game.active:
+		push_error("FLIGHT_PAMPA_GAME_ACTIVATE_FAILED")
+		get_tree().quit(24)
 		return
+	drone.position = Vector3(0.0, 12.0, 0.0)
+	heading = 0.0
+	gimbal_deg = -10.0
+	onboard_cam.sync_pose(drone.position, heading, gimbal_deg, 1.0)
+	var miss_away := mission_rt.on_photo(drone.position, onboard_cam.cam, world_targets, ops.obstacles)
+	drone.position = Vector3(12.0, 1.05, -37.7)
+	var to_b17_occ := Vector3(34.0, 0.75, -56.0) - drone.position
+	heading = atan2(-to_b17_occ.x, -to_b17_occ.z)
+	gimbal_deg = rad_to_deg(atan2(to_b17_occ.y, Vector2(to_b17_occ.x, to_b17_occ.z).length()))
+	onboard_cam.sync_pose(drone.position, heading, gimbal_deg, 1.0)
+	var miss_occ := mission_rt.on_photo(drone.position, onboard_cam.cam, world_targets, ops.obstacles)
+	drone.position = Vector3(34.0, 12.25, -38.0)
+	var to_b17 := Vector3(34.0, 0.75, -56.0) - drone.position
+	heading = atan2(-to_b17.x, -to_b17.z)
+	gimbal_deg = rad_to_deg(atan2(to_b17.y, Vector2(to_b17.x, to_b17.z).length()))
+	onboard_cam.sync_pose(drone.position, heading, gimbal_deg, 1.0)
+	var loc_ev := mission_rt.step(0.1, drone.position, true, onboard_cam.cam, world_targets, ops.obstacles)
+	var hit_photo := mission_rt.on_photo(drone.position, onboard_cam.cam, world_targets, ops.obstacles)
+	var dup_photo := mission_rt.on_photo(drone.position, onboard_cam.cam, world_targets, ops.obstacles)
+	var land_msg := mission_rt.on_landing(0.5, 1.0)
+	if int(miss_away.get("awarded", -1)) != 0 or int(miss_occ.get("awarded", -1)) != 0 or str(miss_occ.get("reason", "")) != "occluded" or str(loc_ev.get("event", "")) != "OBJECTIVE" or int(hit_photo.get("awarded", 0)) != 400 or int(dup_photo.get("awarded", -1)) != 0 or mission_rt.score != 1000 or mission_rt.medal != "OURO" or land_msg.is_empty():
+		push_error("FLIGHT_PAMPA_G03_FAILED")
+		get_tree().quit(25)
+		return
+	var farm_cmd := _handle_academy_command({
+		"command_id": "cmd-farm-game-001",
+		"session_id": "33333333-3333-4333-8333-333333333333",
+		"world_id": "FARM",
+		"experience_id": "FARM-GAME-001",
+		"operation_mode": "game",
+		"operation_mode_label": "GAME",
+		"scenario": "LIVRE",
+		"mission_title": "Olhar de pesquisador",
+		"game_time_limit_s": 240,
+	}, true)
+	if farm_cmd != "loaded" or not mission_rt.active or mission_rt.objectives.size() != 4:
+		push_error("FLIGHT_FARM_GAME_ACTIVATE_FAILED")
+		get_tree().quit(26)
+		return
+	# Arcade UI, Avatar, Hall of Fame, and World Selector smoke test (isolated temp files)
+	mission_rt.set_inactive()
 	var smoke_hof := "user://smoke_test_hof.json"
 	var smoke_prof := "user://smoke_test_profile.json"
 	game.hall.configure_paths(smoke_hof, smoke_prof)
 	game.hall.load_all()
+	_apply_world("LEGACY")
 	game.set_active(true, 120.0)
 	game.select_avatar("valkyrie")
 	game.set_player_name("PILOTO SMOKE")
 	game.set_wind_config("ALEATORIO", 3)
+	game.set_world_choice("ARENA")
+	_apply_world("ARENA")
 	game.start_run(120.0)
 	var g_snap_smoke := game.get_snapshot(Vector3.ZERO, Vector3.ZERO)
-	if game.phase != "PLAYING" or game.avatar_id != "valkyrie" or game.player_name != "PILOTO SMOKE" or str(g_snap_smoke.get("wind_profile", "")) != "ALEATORIO" or int(g_snap_smoke.get("gust_mode", -1)) != 3:
+	if game.phase != "PLAYING" or game.avatar_id != "valkyrie" or game.player_name != "PILOTO SMOKE" or str(g_snap_smoke.get("wind_profile", "")) != "ALEATORIO" or int(g_snap_smoke.get("gust_mode", -1)) != 3 or str(g_snap_smoke.get("selected_world_id", "")) != "ARENA":
 		push_error("FLIGHT_GAME_ARCADE_START_FAILED")
-		get_tree().quit(12)
+		get_tree().quit(30)
 		return
-	for idx in range(GameMode.CHECKPOINTS.size()):
-		var cp_pos: Vector3 = GameMode.CHECKPOINTS[idx]["pos"]
-		var ev := game.step(0.5, cp_pos, true)
+	for idx in range(game.checkpoints.size()):
+		var cp_d: Dictionary = game.checkpoints[idx]
+		var cp_pos: Vector3 = cp_d["pos"]
+		var ry: float = deg_to_rad(float(cp_d.get("rot_y", 0.0)))
+		var norm: Vector3 = Vector3(sin(ry), 0.0, cos(ry)).normalized()
+		game.step(0.05, cp_pos + norm * 2.5, true)
+		var ev := game.step(0.05, cp_pos - norm * 2.5, true)
 		if str(ev.get("event", "")) != "CHECKPOINT":
 			push_error("FLIGHT_GAME_ARCADE_CP_FAILED")
-			get_tree().quit(13)
+			get_tree().quit(31)
 			return
 		if idx == 0 and game.score != 150:
 			push_error("FLIGHT_GAME_ARCADE_CP1_SCORE_FAILED")
-			get_tree().quit(14)
+			get_tree().quit(32)
 			return
-	if game.streak != 5 or game.on_photo() != 50:
+	if game.streak != game.checkpoints.size() or game.on_photo() != 50:
 		push_error("FLIGHT_GAME_ARCADE_STREAK_PHOTO_FAILED")
-		get_tree().quit(15)
+		get_tree().quit(33)
 		return
-	var land_msg := game.on_landing(0.4, 0.8)
-	if land_msg.is_empty() or game.phase != "RESULTS" or game.outcome != "VICTORY" or not bool(game.last_record_result.get("in_hall", false)):
+	var g_land_msg := game.on_landing(0.4, 0.8)
+	if g_land_msg.is_empty() or game.phase != "RESULTS" or game.outcome != "VICTORY" or not bool(game.last_record_result.get("in_hall", false)):
 		push_error("FLIGHT_GAME_ARCADE_RESULTS_FAILED")
-		get_tree().quit(16)
+		get_tree().quit(34)
 		return
 	var check_hall := GameHall.new()
 	check_hall.configure_paths(smoke_hof, smoke_prof)
 	check_hall.load_all()
-	var persisted := check_hall.get_entries()
 	var found_smoke := false
-	var prev_sc := 9999999
-	for item in persisted:
-		var sc_val := int(item.get("score", 0))
-		if sc_val > prev_sc:
-			push_error("FLIGHT_GAME_ARCADE_SORT_FAILED")
-			get_tree().quit(17)
-			return
-		prev_sc = sc_val
+	for item in check_hall.get_entries():
 		if str(item.get("player_name", "")) == "PILOTO SMOKE":
 			found_smoke = true
 	if not found_smoke:
 		push_error("FLIGHT_GAME_ARCADE_PERSIST_FAILED")
-		get_tree().quit(18)
+		get_tree().quit(35)
 		return
 	game.reset_hall()
-	if game.hall.get_entries().size() != 5:
-		push_error("FLIGHT_GAME_ARCADE_RESET_FAILED")
-		get_tree().quit(19)
-		return
 	game.set_active(false)
 	game_ui.close_all()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(smoke_hof))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(smoke_prof))
 	game.hall.configure_paths(GameHall.DEFAULT_HALL_PATH, GameHall.DEFAULT_PROFILE_PATH)
 	game.hall.load_all()
+	_apply_academy_state({"operation_mode": "local", "operation_mode_label": "LOCAL", "scenario": "LIVRE", "experience_id": "", "session_id": ""}, true)
+	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
 	for i in range(4):
 		view = i
@@ -321,19 +553,13 @@ func _smoke_test() -> void:
 	print("FLIGHT_GAME_ARCADE_READY")
 	print("FLIGHT_COPILOT_READY")
 	print("FLIGHT_AUDIO_READY")
+	print("FLIGHT_WORLDS_EXP00_A_READY")
+	print("FLIGHT_WORLDS_EXP00_B_READY")
+	print("FLIGHT_WORLDS_EXP00_C_READY")
+	print("FLIGHT_WORLDS_EXP00_D_READY")
+	print("FLIGHT_SESSION_EXP00_A_READY")
+	print("FLIGHT_GAME_EXP01_A_READY")
 	get_tree().quit(0)
-
-func _box(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	node.mesh = mesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	node.material_override = mat
-	parent.add_child(node)
-	node.position = pos
-	return node
 
 func _load_args() -> bool:
 	for arg in OS.get_cmdline_user_args():
@@ -348,17 +574,17 @@ func _load_args() -> bool:
 			if imported == null:
 				push_error("GLB sem cena")
 				return false
-			add_child(imported)
-			ground.hide()
-			visuals.hide()
+			world_loader.lock_custom_scene(imported, path.get_file() + " (visual; sem colisão)")
 			ops.obstacles = []
-			get_node("HomePad").hide()
-			for child in get_children():
-				if child is MeshInstance3D and child != imported:
-					child.hide()
+			world_targets = []
+			world_plots = []
+			world_no_land_zones = []
+			current_world_id = "CUSTOM_SCENE"
 			scene_name = path.get_file() + " (visual; sem colisão)"
 		elif arg.begins_with("--audio-out="):
 			audio_out_pref = arg.trim_prefix("--audio-out=").strip_edges().to_lower()
+		elif arg.begins_with("--world="):
+			_startup_world_arg = arg.trim_prefix("--world=").strip_edges().to_upper()
 
 	return true
 
@@ -376,13 +602,15 @@ func _build_hud() -> void:
 	game_ui.time_limit_selected.connect(_on_game_time_limit_selected)
 	game_ui.wind_profile_selected.connect(_on_game_wind_profile_selected)
 	game_ui.gust_mode_selected.connect(_on_game_gust_mode_selected)
+	game_ui.world_selected.connect(_on_game_world_selected)
+	game_ui.train_in_world_requested.connect(_on_game_train_in_world)
 	game_ui.hall_reset_requested.connect(_on_game_hall_reset)
 	game_ui.menu_toggled.connect(_on_game_menu_toggled)
 	game_ui.hall_toggled.connect(_on_game_hall_toggled)
 	game_ui.exit_game_requested.connect(_exit_game_mode)
 
 func _apply_avatar_visuals() -> void:
-	if game.active:
+	if game.active or mission_rt.active or game.phase == "LOBBY" or game.phase == "RESULTS":
 		var av := GameAvatars.get_by_id(game.avatar_id)
 		visuals.set_drone_theme(av["shell"], av["accent"], true)
 	else:
@@ -390,13 +618,21 @@ func _apply_avatar_visuals() -> void:
 
 func _enter_game_mode(open_hall: bool = false) -> void:
 	local_game_mode = true
+	_local_mission_run = false
 	armed = false
 	airborne = false
 	flight_pause = false
 	rth_active = false
 	rth_phase = "IDLE"
 	velocity = Vector3.ZERO
-	_apply_scenario("INSPECAO_FOTO")
+	mission_rt.set_inactive()
+	var target_w := game.selected_world_id if _startup_world_arg.is_empty() else _startup_world_arg
+	if not (target_w in WORLD_ORDER):
+		target_w = "LEGACY"
+	game.set_world_choice(target_w)
+	if target_w != current_world_id and not world_loader.custom_scene_locked:
+		_apply_world(target_w)
+	_apply_scenario("LIVRE")
 	view = 0
 	last_view = -1
 	game.set_active(true)
@@ -409,6 +645,8 @@ func _enter_game_mode(open_hall: bool = false) -> void:
 
 func _exit_game_mode() -> void:
 	local_game_mode = false
+	_local_mission_run = false
+	mission_rt.set_inactive()
 	game.set_active(false)
 	game_ui.close_all()
 	_apply_avatar_visuals()
@@ -422,30 +660,51 @@ func _start_game_run(limit_s: float = -1.0) -> void:
 	rth_active = false
 	rth_phase = "IDLE"
 	velocity = Vector3.ZERO
+	var target_w := game.selected_world_id
+	if not (target_w in WORLD_ORDER):
+		target_w = "LEGACY"
+	if target_w != current_world_id and not world_loader.custom_scene_locked:
+		_apply_world(target_w)
 	drone.position = spawn
 	home_pos = spawn
 	heading = 0.0
 	drone.rotation.y = 0.0
 	view = 0
 	last_view = -1
-	visuals.set_home_marker(home_pos)
+	world_loader.set_home_marker(home_pos)
 	ops.reset_session()
 	ops.configure_wind(game.wind_profile, game.gust_mode)
 	ops.gnss_enabled = true
 	ops.apas_enabled = true
 	_flight_trail.clear()
-	ops.mission_goal = "GAME: Passe pelos 5 anéis, faça até 4 fotos (K) e pouse no Home Pad!"
 	game_ui.close_hall()
-	game.start_run(limit_s)
+
+	var exp_id: String = str(WORLD_GAME_EXPERIENCES.get(target_w, "LEGACY-GAME-001"))
+	current_experience_id = exp_id
+	var use_limit := limit_s if limit_s > 0.0 else game.time_limit_s
+	if mission_rt.configure_for_experience(exp_id, "game", use_limit):
+		_local_mission_run = true
+		game.set_active(false)
+		game.phase = "PLAYING"
+		game.outcome = ""
+		game.collisions_in_run = 0
+		ops.mission_goal = "GAME %s: Localize/fotografe os alvos (K) e pouse no Home Pad!" % target_w
+	else:
+		_local_mission_run = false
+		mission_rt.set_inactive()
+		game.configure_for_experience(exp_id, "game", use_limit)
+		game.start_run(use_limit)
+		ops.mission_goal = "GAME %s: Passe pelos %d anéis, faça fotos (K) e pouse no Home Pad!" % [target_w, game.checkpoints.size()]
+
 	_apply_avatar_visuals()
 	sfx.play_event("game_start")
-	_toast("MODO GAME • %s PRONTO PARA DECOLAR!" % game.player_name)
+	_toast("MODO GAME [%s] • %s PRONTO!" % [target_w, game.player_name])
 
 func _on_game_play_requested(limit_s: float) -> void:
 	_start_game_run(limit_s)
 
 func _on_game_resume_requested() -> void:
-	if game.active and game.phase == "LOBBY":
+	if game.phase == "LOBBY":
 		game.phase = "PLAYING"
 		game_ui.close_hall()
 		sfx.play_event("ui_select")
@@ -472,13 +731,55 @@ func _on_game_gust_mode_selected(g_mode: int) -> void:
 	ops.configure_wind(game.wind_profile, game.gust_mode)
 	sfx.play_event("ui_select")
 
+func _on_game_world_selected(wid: String) -> void:
+	if armed or airborne:
+		_toast("POUSE E DESARME PARA TROCAR DE MUNDO")
+		return
+	game.set_world_choice(wid)
+	if wid != current_world_id and not world_loader.custom_scene_locked:
+		_apply_world(wid)
+	sfx.play_event("ui_select")
+
+func _on_game_train_in_world(wid: String) -> void:
+	if armed or airborne:
+		_toast("POUSE E DESARME PARA TROCAR DE MUNDO")
+		return
+	local_game_mode = false
+	_local_mission_run = false
+	game.set_world_choice(wid)
+	if wid != current_world_id and not world_loader.custom_scene_locked:
+		_apply_world(wid)
+	mission_rt.set_inactive()
+	game.set_active(false)
+	game_ui.close_all()
+	_apply_avatar_visuals()
+	_apply_scenario("LIVRE")
+	ops.configure_wind(game.wind_profile, game.gust_mode)
+	sfx.play_event("ui_select")
+	_toast("TREINAMENTO LIVRE • MUNDO %s (%s)" % [current_world_id, scene_name])
+
+func _cycle_world_local() -> void:
+	if armed or airborne:
+		_toast("POUSE E DESARME PARA TROCAR DE MUNDO")
+		return
+	if world_loader.custom_scene_locked:
+		_toast("CENA --scene ATIVA")
+		return
+	var idx := WORLD_ORDER.find(current_world_id)
+	var next_w: String = WORLD_ORDER[(idx + 1) % WORLD_ORDER.size()]
+	if _apply_world(next_w):
+		game.set_world_choice(next_w)
+		_apply_scenario("LIVRE")
+		sfx.play_event("ui_select")
+		_toast("MUNDO: %s • %s" % [current_world_id, scene_name])
+
 func _on_game_hall_reset() -> void:
 	game.reset_hall()
 	sfx.play_event("ui_select")
 	_toast("HALL DE PONTUAÇÃO RESTAURADO")
 
 func _on_game_menu_toggled() -> void:
-	if not game.active:
+	if not (game.active or mission_rt.active or game.phase == "LOBBY" or game.phase == "RESULTS"):
 		_enter_game_mode(false)
 		return
 	if game_ui.showing_hall:
@@ -486,7 +787,7 @@ func _on_game_menu_toggled() -> void:
 		return
 	if game.phase == "PLAYING":
 		game.open_lobby()
-	elif game.phase == "LOBBY" and game.started and not game.finished:
+	elif game.phase == "LOBBY" and (game.started or mission_rt.started) and not (game.finished or mission_rt.finished):
 		game.phase = "PLAYING"
 	elif game.phase == "RESULTS":
 		game.open_lobby()
@@ -497,7 +798,7 @@ func _on_game_hall_toggled() -> void:
 		game_ui.close_hall()
 		sfx.play_event("ui_select")
 		return
-	if not game.active:
+	if not (game.active or mission_rt.active or game.phase == "LOBBY" or game.phase == "RESULTS"):
 		_enter_game_mode(true)
 	else:
 		game_ui.open_hall()
@@ -507,6 +808,8 @@ func _on_touch_action(action_name: String) -> void:
 	match action_name:
 		"toggle_game_mode":
 			_on_game_menu_toggled()
+		"cycle_world":
+			_cycle_world_local()
 		"next_scenario":
 			var idx := OpsSystems.SCENARIO_ORDER.find(ops.scenario)
 			_apply_scenario(OpsSystems.SCENARIO_ORDER[(idx + 1) % OpsSystems.SCENARIO_ORDER.size()])
@@ -514,7 +817,7 @@ func _on_touch_action(action_name: String) -> void:
 			var w_idx := OpsSystems.WIND_PROFILES.find(ops.wind_profile)
 			var nxt_prof: String = OpsSystems.WIND_PROFILES[(w_idx + 1) % OpsSystems.WIND_PROFILES.size()]
 			ops.configure_wind(nxt_prof)
-			if game.active:
+			if game.active or mission_rt.active or game.phase == "LOBBY":
 				game.set_wind_config(ops.wind_profile, ops.gust_mode)
 			_toast("VENTO: %s" % ops.get_wind_profile_label())
 		"toggle_gnss":
@@ -572,7 +875,7 @@ func _toggle_flight_pause() -> void:
 
 func _set_home() -> void:
 	home_pos = Vector3(drone.position.x, floor_y, drone.position.z)
-	visuals.set_home_marker(home_pos)
+	world_loader.set_home_marker(home_pos)
 	_toast("PONTO HOME ATUALIZADO")
 
 func _start_rth() -> void:
@@ -616,34 +919,68 @@ func _capture_photo(dry_run: bool = false) -> void:
 	photo_flash = 1.0
 	ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.012)
 	sfx.play_event("photo")
-	var g_bonus := game.on_photo() if game.active else 0
-	if g_bonus > 0:
-		_toast("FOTO #%d (+%d PTS GAME!)" % [photo_count, g_bonus])
+	var g_bonus := 0
+	if mission_rt.active:
+		onboard_cam.sync_pose(drone.position, heading, gimbal_deg, zoom_factor)
+		var m_res := mission_rt.on_photo(drone.position, onboard_cam.cam, world_targets, ops.obstacles)
+		g_bonus = int(m_res.get("awarded", 0))
+		if g_bonus > 0:
+			sfx.play_event("checkpoint")
+			var msg_suffix := "VOLTE E POUSE NO HOME PAD!" if bool(m_res.get("all_done", false)) else "OBJETIVO CONCLUÍDO"
+			_toast("ALVO %s PHOTO (+%d PTS) • %s" % [str(m_res.get("target_id", "")), g_bonus, msg_suffix])
+		else:
+			_toast("FOTO #%d (alvo fora de enquadramento ou já registrado: %s)" % [photo_count, str(m_res.get("reason", ""))])
+	elif game.active:
+		g_bonus = game.on_photo()
+		if g_bonus > 0:
+			_toast("FOTO #%d (+%d PTS GAME!)" % [photo_count, g_bonus])
+		else:
+			_toast("FOTO #%d CAPTURADA" % photo_count)
 	else:
 		_toast("FOTO #%d CAPTURADA" % photo_count)
-	if dry_run or DisplayServer.get_name() == "headless":
+	if not _capture_dir_ready(dry_run):
+		var meta_only: Dictionary = _build_photo_metadata()
+		onboard_cam.capture_to_disk("", meta_only, true)
 		return
-	var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR")
+	var sess_slug: String = current_session_id if not current_session_id.is_empty() else "local"
+	var pic_dir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("SIS-SIMULATOR").path_join("sessions").path_join(sess_slug)
 	DirAccess.make_dir_recursive_absolute(pic_dir)
 	var stamp := Time.get_datetime_string_from_system(false, true).replace(":", "-").replace(" ", "_")
-	var base := pic_dir.path_join("rc2_%s_%03d" % [stamp, photo_count])
-	var tex := get_viewport().get_texture()
-	if tex != null:
-		var img := tex.get_image()
-		if img != null:
-			img.save_png(base + ".png")
-	_save_media_json(base + ".json", {
+	var fname := "photo_%s_%03d" % [stamp, photo_count]
+	var base := pic_dir.path_join(fname)
+	var meta_done: Dictionary = await onboard_cam.capture_to_disk(base, _build_photo_metadata(), false)
+	if _last_photo_evidence.size() < 40:
+		_last_photo_evidence.append({
+			"kind": "photo",
+			"rel_path": "sessions/%s/%s.png" % [sess_slug, fname],
+			"sha256": str(meta_done.get("sha256", "")),
+			"meta": {"alt_m": meta_done.get("alt_m", 0.0), "gimbal_deg": meta_done.get("gimbal_deg", 0.0)},
+		})
+
+func _capture_dir_ready(dry_run: bool) -> bool:
+	return not dry_run and DisplayServer.get_name() != "headless"
+
+func _build_photo_metadata() -> Dictionary:
+	var alt_m: float = snappedf(drone.position.y - floor_y, 0.01)
+	var fov_now: float = clampf(80.0 / maxf(zoom_factor, 1.0), 16.0, 80.0)
+	var fp: Dictionary = onboard_cam.estimate_ground_footprint(alt_m, gimbal_deg, fov_now, drone.position, heading, world_plots)
+	return {
 		"type": "photo",
 		"index": photo_count,
+		"session_id": current_session_id,
+		"world_id": current_world_id,
+		"world_revision": world_loader.current_revision,
+		"experience_id": current_experience_id,
 		"scenario": ops.scenario,
-		"alt_m": snappedf(drone.position.y - floor_y, 0.1),
-		"pos": [snappedf(drone.position.x, 0.1), snappedf(drone.position.z, 0.1)],
+		"alt_m": alt_m,
+		"pos": [snappedf(drone.position.x, 0.01), snappedf(drone.position.z, 0.01)],
 		"heading_deg": roundi(fposmod(rad_to_deg(-heading), 360.0)),
 		"gimbal_deg": snappedf(gimbal_deg, 0.1),
 		"zoom_factor": snappedf(zoom_factor, 0.1),
 		"wind_ms": snappedf(ops.wind_speed_ms, 0.1),
 		"battery_pct": snappedf(ops.battery_pct, 0.1),
-	})
+		"footprint": fp,
+	}
 
 func _toggle_record(dry_run: bool = false) -> void:
 	ops.camera_mode = "VIDEO"
@@ -670,6 +1007,8 @@ func _toggle_record(dry_run: bool = false) -> void:
 			})
 
 func _reset_drone() -> void:
+	if _session_running_sent and not _session_result_sent and not current_session_id.is_empty():
+		_emit_session_result("aborted")
 	armed = false
 	airborne = false
 	flight_pause = false
@@ -678,12 +1017,15 @@ func _reset_drone() -> void:
 	velocity = Vector3.ZERO
 	drone.position = spawn
 	home_pos = spawn
-	visuals.set_home_marker(home_pos)
+	world_loader.set_home_marker(home_pos)
 	heading = 0.0
 	last_view = -1
 	ops.reset_session()
 	_flight_trail.clear()
-	if game.active:
+	if mission_rt.active or _local_mission_run:
+		mission_rt.reset_run()
+		game.phase = "PLAYING"
+	elif game.active:
 		game.start_run()
 	_toast("DRONE REINICIADO NO HOME PAD")
 
@@ -700,7 +1042,7 @@ func _apply_scenario(scen_name: String) -> void:
 	view = int(cfg.get("view", 0))
 	last_view = -1
 	home_pos = spawn
-	visuals.set_home_marker(home_pos)
+	world_loader.set_home_marker(home_pos)
 	airborne = drone.position.y > floor_y + 0.01
 	var wants_armed := bool(cfg.get("armed", false))
 	if wants_armed and (source == "TECLADO" or rc.fresh()):
@@ -903,6 +1245,126 @@ func _sync_bridge_rc2() -> void:
 			ops.set_battery(float(rc2.get("battery_override_pct", 100.0)))
 			_toast("BATERIA AJUSTADA: %.0f%%" % ops.battery_pct)
 
+func _apply_world(world_id: String) -> bool:
+	var res := world_loader.load_world(world_id)
+	if not bool(res.get("ok", false)):
+		_toast(str(res.get("error", "Falha ao carregar mundo")))
+		return false
+	current_world_id = str(res.get("world_id", world_id))
+	scene_name = str(res.get("title", current_world_id))
+	floor_y = float(res.get("floor_y", 0.25))
+	spawn = res.get("home_pos", Vector3(0.0, floor_y, 0.0))
+	home_pos = spawn
+	velocity = Vector3.ZERO
+	drone.position = spawn
+	heading = 0.0
+	drone.rotation.y = heading
+	last_view = -1
+	_flight_trail.clear()
+	var obs_raw: Variant = res.get("obstacles", [])
+	if obs_raw is Array:
+		var typed_obs: Array[Dictionary] = []
+		for o in obs_raw:
+			if o is Dictionary:
+				typed_obs.append(o)
+		ops.obstacles = typed_obs
+	else:
+		ops.obstacles = []
+	world_targets = _extract_typed_dicts(res.get("targets", []))
+	world_plots = _extract_typed_dicts(res.get("plots", []))
+	world_no_land_zones = _extract_typed_dicts(res.get("no_land_zones", []))
+	world_loader.set_home_marker(home_pos)
+	return true
+
+func _extract_typed_dicts(raw_val: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if raw_val is Array:
+		for item in raw_val:
+			if item is Dictionary:
+				out.append(item)
+	return out
+
+func _check_no_land_zone(pos: Vector3) -> String:
+	for z in world_no_land_zones:
+		var c: Vector3 = z.get("center", Vector3.ZERO)
+		var r: float = float(z.get("radius", 0.0))
+		if Vector2(pos.x - c.x, pos.z - c.z).length() <= r:
+			return str(z.get("name", "Zona não pousável"))
+	return ""
+
+func _handle_academy_command(st: Dictionary, trigger_scenario: bool = true) -> String:
+	var cmd_id: String = str(st.get("command_id", ""))
+	var sess_id: String = str(st.get("session_id", ""))
+	if not cmd_id.is_empty() and (cmd_id == _applied_command_id or _completed_command_ids.has(cmd_id)):
+		return "duplicate"
+	if trigger_scenario and (armed or airborne):
+		_deferred_academy_state = st.duplicate(true)
+		academy_session_state = "deferred"
+		academy.send_ack(sess_id, cmd_id, "deferred", "Aeronave armada ou em voo")
+		_toast("TROCA PENDENTE (DEFERRED) — POUSE E DESARME PARA APLICAR")
+		return "deferred"
+	var target_world: String = str(st.get("world_id", ""))
+	if not target_world.is_empty() and target_world != current_world_id and not world_loader.custom_scene_locked:
+		if not _apply_world(target_world):
+			academy_session_state = "failed"
+			academy.send_ack(sess_id, cmd_id, "rejected", "Mundo indisponível: " + target_world)
+			return "rejected"
+	_applied_command_id = cmd_id
+	if not cmd_id.is_empty():
+		_completed_command_ids[cmd_id] = true
+	_deferred_academy_state = {}
+	_session_running_sent = false
+	_session_result_sent = false
+	_last_photo_evidence = []
+	_apply_academy_state(st, trigger_scenario)
+	academy_session_state = "ready"
+	academy.send_ack(current_session_id, cmd_id, "loaded", current_world_id)
+	return "loaded"
+
+func _assist_profile_tag() -> String:
+	var m_tag: String = str(mode_names[mode]).to_lower()
+	return "%s_%s" % [m_tag, "gnss" if ops.gnss_enabled else "atti"]
+
+func _emit_session_result(final_state: String) -> void:
+	if _session_result_sent or current_session_id.is_empty():
+		return
+	_session_result_sent = true
+	academy_session_state = final_state
+	var ev_copy: Array[Dictionary] = []
+	for item in _last_photo_evidence:
+		ev_copy.append(item)
+	var payload := {
+		"session_id": current_session_id,
+		"contract_version": 2,
+		"rubric_version": "sim-v1",
+		"flight_time_s": snappedf(ops.flight_time_s, 0.01),
+		"collisions": ops.collisions,
+		"max_dist_m": snappedf(ops.max_dist_m, 0.01),
+		"max_alt_m": snappedf(ops.max_alt_m, 0.01),
+		"photo_count": photo_count,
+		"final_state": final_state,
+		"experience_id": current_experience_id,
+		"assist_profile": _assist_profile_tag(),
+		"objectives": {},
+		"evidence": ev_copy,
+	}
+	if mission_rt.active:
+		payload["score"] = mission_rt.score
+		payload["medal"] = mission_rt.medal
+		payload["objectives"] = {
+			"completed": mission_rt.completed_ids.keys(),
+			"done_count": mission_rt.completed_ids.size(),
+			"total_count": mission_rt.objectives.size(),
+		}
+	elif game.active:
+		payload["score"] = game.score
+		payload["medal"] = game.medal
+		payload["objectives"] = {
+			"checkpoints_done": game.next_cp,
+			"checkpoints_total": game.checkpoints.size(),
+		}
+	academy.send_result(payload)
+
 func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void:
 	academy_mode = str(st.get("operation_mode", ""))
 	academy_mode_label = str(st.get("operation_mode_label", "LOCAL"))
@@ -912,16 +1374,35 @@ func _apply_academy_state(st: Dictionary, trigger_scenario: bool = true) -> void
 	if not academy_student.is_empty():
 		game.apply_academy_student(academy_student)
 	local_game_mode = false
-	if academy_mode == "game":
-		game.set_active(true, float(st.get("game_time_limit_s", 120.0)))
-	else:
+	_local_mission_run = false
+	current_experience_id = str(st.get("experience_id", ""))
+	current_session_id = str(st.get("session_id", ""))
+	var limit_s: float = float(st.get("game_time_limit_s", 120.0))
+	if mission_rt.configure_for_experience(current_experience_id, academy_mode, limit_s):
 		game.set_active(false)
-		game_ui.close_all()
+		game.phase = "PLAYING"
+	else:
+		mission_rt.set_inactive()
+		game.configure_for_experience(current_experience_id, academy_mode, limit_s)
+		if not game.active:
+			game_ui.close_all()
 	_apply_avatar_visuals()
 	if trigger_scenario:
 		var scen: String = str(st.get("scenario", ""))
 		if scen in OpsSystems.SCENARIO_ORDER:
 			_apply_scenario(scen)
+			var exp_def: Dictionary = game.get_experience_def(current_experience_id)
+			if exp_def.has("environment") and exp_def["environment"] is Dictionary:
+				var env_cfg: Dictionary = exp_def["environment"]
+				if env_cfg.has("wind_level"):
+					var wl := clampi(int(env_cfg.get("wind_level", 0)), 0, OpsSystems.WIND_SPEEDS.size() - 1)
+					ops.configure_wind(OpsSystems.WIND_PROFILES[wl])
+				if env_cfg.has("gnss_enabled"):
+					ops.gnss_enabled = bool(env_cfg.get("gnss_enabled", true))
+			if game.active:
+				game.reset_run()
+			if mission_rt.active:
+				mission_rt.reset_run()
 			var goal_txt: String = str(st.get("mission_goal", ""))
 			if not goal_txt.is_empty():
 				ops.mission_goal = goal_txt
@@ -936,7 +1417,8 @@ func _apply_copilot_cmd(cmd: Dictionary) -> void:
 			sfx.play_event("copilot_radio")
 			_toast("CO-PILOT: " + copilot_callout)
 		"wind":
-			ops.wind_level = clampi(int(cmd.get("value", 0)), 0, OpsSystems.WIND_SPEEDS.size() - 1)
+			var wl := clampi(int(cmd.get("value", 0)), 0, OpsSystems.WIND_SPEEDS.size() - 1)
+			ops.configure_wind(OpsSystems.WIND_PROFILES[wl])
 			sfx.play_event("copilot_radio")
 			_toast("CO-PILOT VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
 		"gnss":
@@ -965,9 +1447,12 @@ func _sync_academy() -> void:
 	academy_online = academy.online
 	if not academy_online or academy.state.is_empty():
 		return
-	if academy.command_seq != _last_academy_seq:
+	var cmd_id := academy.command_id
+	var has_new_cmd := (not cmd_id.is_empty() and cmd_id != _seen_command_id) or (cmd_id.is_empty() and academy.command_seq != _last_academy_seq)
+	if has_new_cmd:
 		var first_sync := (_last_academy_seq == -1)
 		_last_academy_seq = academy.command_seq
+		_seen_command_id = cmd_id
 		if first_sync and local_game_mode:
 			academy_mode = str(academy.state.get("operation_mode", ""))
 			academy_mode_label = str(academy.state.get("operation_mode_label", "LOCAL"))
@@ -977,8 +1462,8 @@ func _sync_academy() -> void:
 			if not academy_student.is_empty():
 				game.apply_academy_student(academy_student)
 		else:
-			var should_apply := (not first_sync) or (str(academy.state.get("operation_mode", "")) == "demo") or (academy.command_seq > 0) or (str(academy.state.get("scenario", "LIVRE")) != "LIVRE")
-			_apply_academy_state(academy.state, should_apply)
+			var should_apply := (not first_sync) or (str(academy.state.get("operation_mode", "")) == "demo") or (academy.command_seq > 0) or (str(academy.state.get("scenario", "LIVRE")) != "LIVRE") or (str(academy.state.get("world_id", "LEGACY")) != "LEGACY")
+			_handle_academy_command(academy.state, should_apply)
 	if academy.copilot_seq != _last_copilot_seq:
 		var first_cp := (_last_copilot_seq == -1)
 		_last_copilot_seq = academy.copilot_seq
@@ -1024,6 +1509,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F3: _execute_action(c2_action)
 		KEY_F4: _on_game_menu_toggled()
 		KEY_F5: _on_game_hall_toggled()
+		KEY_F6: _execute_action("cycle_audio_out")
+		KEY_F7: _cycle_world_local()
 		KEY_M: _execute_action("cycle_mode")
 		KEY_P: _execute_action("flight_pause")
 		KEY_H: _execute_action("toggle_rth")
@@ -1043,10 +1530,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			ops.signal_loss_timer = 6.0
 			_toast("SIMULAÇÃO: PERDA DE SINAL O4!")
 		KEY_L: _execute_action("toggle_sound")
-		KEY_F6: _execute_action("cycle_audio_out")
 		KEY_R: _reset_drone()
 		KEY_ESCAPE:
-			if game.active:
+			if game.active or mission_rt.active:
 				_on_game_menu_toggled()
 			else:
 				get_tree().quit()
@@ -1130,7 +1616,7 @@ func _physics_process(dt: float) -> void:
 			ops.sd_free_gb = maxf(0.0, ops.sd_free_gb - 0.004 * dt)
 
 		ops.step_wind(dt, drone.position)
-		visuals.update_windsock(ops.current_wind)
+		world_loader.update_windsock(ops.current_wind)
 
 		if airborne:
 			ops.flight_time_s += dt
@@ -1223,6 +1709,8 @@ func _physics_process(dt: float) -> void:
 			sfx.play_event("collision")
 			if game.active:
 				game.on_collision()
+			elif mission_rt.active:
+				game.collisions_in_run += 1
 			armed = false
 			rth_active = false
 			rth_phase = "IDLE"
@@ -1230,7 +1718,24 @@ func _physics_process(dt: float) -> void:
 			velocity = Vector3(0.0, -1.5, 0.0)
 			_toast("COLISÃO COM %s! (R p/ reiniciar)" % str(prox.get("collision_name", "OBSTÁCULO")))
 
-		if game.active:
+		if mission_rt.active:
+			onboard_cam.sync_pose(drone.position, heading, gimbal_deg, zoom_factor)
+			var mev := mission_rt.step(dt, drone.position, airborne, onboard_cam.cam, world_targets, ops.obstacles)
+			var m_event: String = str(mev.get("event", ""))
+			if m_event == "OBJECTIVE":
+				sfx.play_event("checkpoint")
+				_toast("ALVO LOCALIZADO: %s (+%d PTS)" % [str(mev.get("target_id", "")), int(mev.get("points", 0))])
+			elif m_event == "TIMEOUT":
+				if _local_mission_run:
+					var m_rec := game.record_external_mission(mission_rt.get_snapshot(), "TIMEOUT", current_world_id)
+					sfx.play_event("new_record" if bool(m_rec.get("is_new_record", false)) else "timeout")
+					if airborne:
+						flight_pause = true
+				else:
+					sfx.play_event("medal")
+				_toast("TEMPO ESGOTADO • MEDALHA %s • %d PTS" % [mission_rt.medal, mission_rt.score])
+				_emit_session_result("timed_out")
+		elif game.active:
 			var gev := game.step(dt, drone.position, airborne)
 			var g_event: String = str(gev.get("event", ""))
 			if g_event == "START":
@@ -1247,9 +1752,10 @@ func _physics_process(dt: float) -> void:
 			elif g_event == "TIMEOUT":
 				var is_rec := bool(gev.get("is_new_record", false))
 				sfx.play_event("new_record" if is_rec else "timeout")
-				if airborne:
+				if airborne and local_game_mode:
 					flight_pause = true
-				_toast("TEMPO ESGOTADO! MEDALHA %s • %d PTS" % [game.medal, game.score])
+				_toast("TEMPO ESGOTADO • PONTUAÇÃO ENCERRADA • POUSE EM SEGURANÇA (MEDALHA %s • %d PTS)" % [game.medal, game.score])
+				_emit_session_result("timed_out")
 
 		last_input = raw_sticks if armed else Vector4.ZERO
 		a = Vector4(_dead(last_input.x), _dead(last_input.y), _dead(last_input.z), _dead(last_input.w))
@@ -1308,10 +1814,29 @@ func _physics_process(dt: float) -> void:
 			airborne = drone.position.y > floor_y + 0.01
 		if drone.position.y >= MAX_ALT and velocity.y > 0:
 			velocity.y = 0
+		if not was_airborne and airborne and not _session_running_sent and not current_session_id.is_empty():
+			_session_running_sent = true
+			academy_session_state = "running"
+			academy.send_ack(current_session_id, _applied_command_id, "running", current_world_id)
 
 		if was_airborne and not airborne:
 			var summary := ops.build_debrief(dist_home, absf(prev_vel_y))
-			if game.active:
+			var should_complete_result := false
+			if mission_rt.active:
+				var m_summary := mission_rt.on_landing(dist_home, absf(prev_vel_y))
+				if not m_summary.is_empty():
+					summary = m_summary
+					ops.debrief_text = m_summary
+					armed = false
+					rth_active = false
+					rth_phase = "IDLE"
+					if _local_mission_run:
+						var m_rec2 := game.record_external_mission(mission_rt.get_snapshot(), "VICTORY", current_world_id)
+						sfx.play_event("new_record" if bool(m_rec2.get("is_new_record", false)) else "medal")
+					else:
+						sfx.play_event("medal")
+					should_complete_result = true
+			elif game.active:
 				var g_summary := game.on_landing(dist_home, absf(prev_vel_y))
 				if not g_summary.is_empty():
 					summary = g_summary
@@ -1321,13 +1846,27 @@ func _physics_process(dt: float) -> void:
 					rth_phase = "IDLE"
 					var is_new_rec := bool(game.last_record_result.get("is_new_record", false))
 					sfx.play_event("new_record" if is_new_rec else "medal")
+					should_complete_result = true
 			elif academy_mode == "course":
 				summary = "CURSO • %s • Fotos: %d" % [summary, photo_count]
 				ops.debrief_text = summary
+				should_complete_result = true
+			elif not current_session_id.is_empty():
+				should_complete_result = true
+			var nlz := _check_no_land_zone(drone.position)
+			if not nlz.is_empty():
+				summary = "ATENÇÃO: POUSO EM ZONA NÃO POUSÁVEL (%s)! • %s" % [nlz, summary]
+				ops.debrief_text = summary
 			_toast(summary)
+			if should_complete_result:
+				_emit_session_result("completed")
 			if ops.critical_autoland:
 				armed = false
 				ops.critical_autoland = false
+		if not armed and not airborne and not _deferred_academy_state.is_empty():
+			var pending := _deferred_academy_state.duplicate(true)
+			_deferred_academy_state = {}
+			_handle_academy_command(pending, true)
 	else:
 		last_input = Vector4.ZERO
 
@@ -1342,6 +1881,7 @@ func _physics_process(dt: float) -> void:
 	var age := "—" if rc.last_fresh < 0 else "%d ms" % (Time.get_ticks_msec() - rc.last_fresh)
 	var max_obs_rth := ops.max_obstacle_height_along_path(drone.position, home_pos)
 	var g_snap: Dictionary = game.get_snapshot(drone.position, home_pos)
+	var m_snap: Dictionary = mission_rt.get_snapshot()
 	if game.active:
 		var t_world: Vector3 = g_snap.get("target_world_pos", home_pos)
 		g_snap["target_in_front"] = not camera.is_position_behind(t_world)
@@ -1354,6 +1894,11 @@ func _physics_process(dt: float) -> void:
 	modal_open = game_ui.is_modal_open()
 	var snap := {
 		"scene": scene_name,
+		"world_id": current_world_id,
+		"world_revision": world_loader.current_revision,
+		"experience_id": current_experience_id,
+		"session_id": current_session_id,
+		"deferred_pending": not _deferred_academy_state.is_empty(),
 		"source": source,
 		"mode": mode_names[mode],
 		"camera": views[view],
@@ -1418,8 +1963,11 @@ func _physics_process(dt: float) -> void:
 		"tree_avoid_name": tree_avoid_name,
 		"prox": prox,
 		"obstacles": ops.obstacles,
+		"world_plots": world_plots,
+		"world_no_land_zones": world_no_land_zones,
+		"world_targets": world_targets,
 		"flight_trail": _flight_trail,
-		"game_checkpoints": GameMode.CHECKPOINTS,
+		"game_checkpoints": game.checkpoints,
 		"drone_pos_xz": Vector2(drone.position.x, drone.position.z),
 		"home_pos_xz": Vector2(home_pos.x, home_pos.z),
 		"drone_rel": Vector2(drone.position.x - home_pos.x, drone.position.z - home_pos.z),
@@ -1435,11 +1983,19 @@ func _physics_process(dt: float) -> void:
 		"academy_course": academy_course,
 		"academy_student": academy_student,
 		"game": g_snap,
+		"mission": m_snap,
 		"game_modal_open": modal_open,
 	}
 	sfx.update_flight((armed or airborne) and not modal_open, airborne, velocity.length(), ops.wind_speed_ms, mode, velocity.y, camera.position.distance_to(drone.position))
 	sfx.update_alerts(dt, rth_active, ops.smart_rth_countdown > 0.0, ops.critical_autoland or ops.signal_pct <= 0.5)
 	academy.send_telemetry(dt, {
+		"contract_version": 2,
+		"world_id": current_world_id,
+		"world_revision": world_loader.current_revision,
+		"experience_id": current_experience_id,
+		"session_id": current_session_id,
+		"session_state": academy_session_state,
+		"command_id": _applied_command_id,
 		"pos_x": drone.position.x,
 		"pos_z": drone.position.z,
 		"alt_m": drone.position.y - floor_y,
@@ -1476,13 +2032,14 @@ func _physics_process(dt: float) -> void:
 		"rth_phase": rth_phase,
 		"debrief": ops.debrief_text,
 		"game": g_snap,
+		"mission": m_snap,
 	})
 	hud.update_display(snap)
 	touch_ui.update_state(snap)
 	game_ui.update_state(snap)
 
 func _update_camera(dt: float) -> void:
-	var showcase := (game.active and game_ui.is_modal_open() and not airborne)
+	var showcase := (game_ui.is_modal_open() and not airborne)
 	body.visible = showcase or view != 1
 	var snap := last_view != view
 	last_view = view

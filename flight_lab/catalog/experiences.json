@@ -1,0 +1,280 @@
+{
+  "schema_version": "1.0",
+  "experiences": [
+    {
+      "experience_id": "LEGACY-DEMO-001",
+      "revision": 1,
+      "world_id": "LEGACY",
+      "world_revision": 1,
+      "scenario": "INSPECAO_FOTO",
+      "allowed_modes": ["demo", "local"],
+      "title": "Demonstração · Inspeção e fotografia",
+      "summary": "Voo assistido próximo à Torre de 14 m com brisa leve para demonstrar gimbal, zoom e captura.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "fly_inspect", "target_id": "tower_14m", "points": 0}
+      ],
+      "requires": ["flight", "photo"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "LEGACY-COURSE-001",
+      "revision": 1,
+      "world_id": "LEGACY",
+      "world_revision": 1,
+      "scenario": "VENTO_RTH",
+      "allowed_modes": ["course"],
+      "title": "Curso · Vento forte e RTH seguro",
+      "summary": "Retorno automático sob vento forte avaliando reserva energética e altura livre sobre obstáculos.",
+      "difficulty": "intermediate",
+      "duration_s": 600,
+      "environment": {"wind_level": 3, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "rth_safe", "points": 100}
+      ],
+      "requires": ["flight", "obstacles"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "LEGACY-GAME-001",
+      "revision": 1,
+      "world_id": "LEGACY",
+      "world_revision": 1,
+      "scenario": "INSPECAO_FOTO",
+      "allowed_modes": ["game"],
+      "title": "Circuito 3D · 5 Checkpoints",
+      "summary": "Atravesse os 5 anéis luminosos em 120 s, capture fotos (+50 pts) e pouse no Home Pad.",
+      "difficulty": "basic",
+      "duration_s": 120,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [0.0, 5.0, -12.0], "rot_y": 0.0, "radius": 2.35},
+        {"pos": [-7.0, 7.5, -24.0], "rot_y": 25.0, "radius": 2.35},
+        {"pos": [9.5, 13.0, -28.0], "rot_y": -65.0, "radius": 2.35},
+        {"pos": [0.0, 9.5, -44.0], "rot_y": 15.0, "radius": 2.35},
+        {"pos": [-4.0, 5.5, -18.0], "rot_y": -20.0, "radius": 2.35}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "checkpoints_5", "points": 750}
+      ],
+      "requires": ["flight", "photo", "checkpoints"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-DEMO-001",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["demo", "local"],
+      "title": "SISTER Arena · Meu primeiro voo",
+      "summary": "Exploração inicial em pista limpa 100x100 m para decolagem, pairado estacionário e pouso.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 0, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "free_flight", "points": 0}
+      ],
+      "requires": ["flight", "arena_pad"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-GAME-001",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "SISTER Arena · Piloto de precisão",
+      "summary": "Circuito de 5 portais amplos no eixo da pista para domínio de alinhamento e pouso.",
+      "difficulty": "basic",
+      "duration_s": 120,
+      "environment": {"wind_level": 0, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [0.0, 4.5, -12.0], "rot_y": 0.0, "radius": 2.4},
+        {"pos": [10.0, 6.5, -22.0], "rot_y": -30.0, "radius": 2.4},
+        {"pos": [0.0, 9.0, -34.0], "rot_y": 0.0, "radius": 2.4},
+        {"pos": [-10.0, 6.5, -22.0], "rot_y": 30.0, "radius": 2.4},
+        {"pos": [0.0, 4.5, -16.0], "rot_y": 0.0, "radius": 2.4}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "checkpoints_5", "points": 750}
+      ],
+      "requires": ["flight", "arena_pad", "checkpoints"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-GAME-002",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "SISTER Arena · Slalom 3D",
+      "summary": "Zigue-zague rápido em 7 portais com variação lateral e de altitude em 150 s.",
+      "difficulty": "intermediate",
+      "duration_s": 150,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [-8.0, 4.5, -10.0], "rot_y": 20.0, "radius": 2.25},
+        {"pos": [9.0, 7.0, -18.0], "rot_y": -25.0, "radius": 2.25},
+        {"pos": [-14.0, 10.5, -26.0], "rot_y": 35.0, "radius": 2.25},
+        {"pos": [14.0, 13.5, -34.0], "rot_y": -40.0, "radius": 2.25},
+        {"pos": [0.0, 11.0, -40.0], "rot_y": 0.0, "radius": 2.25},
+        {"pos": [-12.0, 8.0, -30.0], "rot_y": 25.0, "radius": 2.25},
+        {"pos": [0.0, 5.0, -14.0], "rot_y": 0.0, "radius": 2.25}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "checkpoints_7", "points": 1050}
+      ],
+      "requires": ["flight", "arena_pad", "checkpoints"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-GAME-003",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "SISTER Arena · Circuito com vento",
+      "summary": "Circuito de 5 portais sob vento moderado (8 m/s) exigindo correção contínua de deriva.",
+      "difficulty": "advanced",
+      "duration_s": 150,
+      "environment": {"wind_level": 2, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [0.0, 5.5, -14.0], "rot_y": 0.0, "radius": 2.3},
+        {"pos": [16.0, 8.0, -20.0], "rot_y": -55.0, "radius": 2.3},
+        {"pos": [18.0, 11.5, -34.0], "rot_y": -15.0, "radius": 2.3},
+        {"pos": [-16.0, 11.5, -34.0], "rot_y": 45.0, "radius": 2.3},
+        {"pos": [-12.0, 6.0, -16.0], "rot_y": 20.0, "radius": 2.3}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "checkpoints_5", "points": 750}
+      ],
+      "requires": ["flight", "arena_pad", "checkpoints"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "ARENA-COURSE-001",
+      "revision": 1,
+      "world_id": "ARENA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["course"],
+      "title": "SISTER Arena · Coordenação e trajetória",
+      "summary": "Treino guiado em 4 portais sem limite de tempo para coordenação de yaw, roll e altitude.",
+      "difficulty": "basic",
+      "duration_s": 0,
+      "environment": {"wind_level": 0, "gnss_enabled": true},
+      "checkpoints": [
+        {"pos": [0.0, 4.0, -10.0], "rot_y": 0.0, "radius": 2.5},
+        {"pos": [8.0, 5.5, -20.0], "rot_y": -25.0, "radius": 2.5},
+        {"pos": [-8.0, 5.5, -20.0], "rot_y": 25.0, "radius": 2.5},
+        {"pos": [0.0, 4.0, -14.0], "rot_y": 0.0, "radius": 2.5}
+      ],
+      "objectives": [
+        {"id": "o1", "type": "course_checkpoints_4", "points": 100}
+      ],
+      "requires": ["flight", "arena_pad", "checkpoints"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "PAMPA-DEMO-001",
+      "revision": 1,
+      "world_id": "PAMPA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["demo", "local"],
+      "title": "Horizontes do Pampa · Voo livre",
+      "summary": "Sobrevoo em campo nativo com dois potreiros, capão, galpão, açude visual e rebanho de 17 bovinos.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 0, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "free_flight", "points": 0}
+      ],
+      "requires": ["flight", "photo", "targets"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "PAMPA-GAME-001",
+      "revision": 1,
+      "world_id": "PAMPA",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "Cadê o boi?",
+      "summary": "Localizar o bovino-alvo marcado (bovine_017) no campo sul-brasileiro, fotografar enquadrado e pousar no Home Pad.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "locate_target", "target_id": "bovine_017", "points": 300},
+        {"id": "o2", "type": "capture_target_photo", "target_id": "bovine_017", "points": 400},
+        {"id": "o3", "type": "land_home", "points": 300}
+      ],
+      "requires": ["targets", "photo_validation", "landing_event"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "FARM-DEMO-001",
+      "revision": 1,
+      "world_id": "FARM",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["demo", "local"],
+      "title": "Fazenda Experimental · Agricultura digital",
+      "summary": "Sobrevoo pelas 6 parcelas experimentais, caminhos de serviço, galpão e mangueira alternando FPV e nadir.",
+      "difficulty": "basic",
+      "duration_s": 180,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "free_flight", "points": 0}
+      ],
+      "requires": ["flight", "photo", "plots"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "FARM-GAME-001",
+      "revision": 1,
+      "world_id": "FARM",
+      "world_revision": 1,
+      "scenario": "LIVRE",
+      "allowed_modes": ["game"],
+      "title": "Olhar de pesquisador",
+      "summary": "Fotografar três parcelas-alvo distintas (plot_01, plot_02 e plot_05) e retornar em segurança ao Home Pad.",
+      "difficulty": "intermediate",
+      "duration_s": 240,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "capture_target_photo", "target_id": "plot_01", "points": 250},
+        {"id": "o2", "type": "capture_target_photo", "target_id": "plot_02", "points": 250},
+        {"id": "o3", "type": "capture_target_photo", "target_id": "plot_05", "points": 250},
+        {"id": "o4", "type": "land_home", "points": 250}
+      ],
+      "requires": ["plots", "photo_validation", "landing_event"],
+      "status": "ready"
+    },
+    {
+      "experience_id": "FARM-COURSE-001",
+      "revision": 1,
+      "world_id": "FARM",
+      "world_revision": 1,
+      "scenario": "INSPECAO_FOTO",
+      "allowed_modes": ["course"],
+      "title": "Levantamento nadiral de parcelas",
+      "summary": "Captura em linhas paralelas sobre parcelas experimentais mantendo altitude e gimbal a -90 graus.",
+      "difficulty": "intermediate",
+      "duration_s": 900,
+      "environment": {"wind_level": 1, "gnss_enabled": true},
+      "objectives": [
+        {"id": "o1", "type": "nadir_grid", "points": 100}
+      ],
+      "requires": ["plots", "nadir_capture"],
+      "status": "ready"
+    }
+  ]
+}

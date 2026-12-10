@@ -65,6 +65,7 @@ exit 0
             "--audio-out",
             "--no-flight",
             "--no-bridge",
+            "--world",
             "--scene",
             "--install",
             "--probe",
@@ -271,7 +272,17 @@ exit 0
 
             args_out.unlink()
             proc_free = subprocess.run(
-                [str(LAUNCHER), "--no-bridge", "--no-academy", "--no-web", "--free", "--audio-out", "default"],
+                [
+                    str(LAUNCHER),
+                    "--no-bridge",
+                    "--no-academy",
+                    "--no-web",
+                    "--free",
+                    "--world",
+                    "pampa",
+                    "--audio-out",
+                    "default",
+                ],
                 cwd=str(tmp_path),
                 env=env,
                 capture_output=True,
@@ -281,6 +292,7 @@ exit 0
             self.assertEqual(proc_free.returncode, 0, proc_free.stderr)
             recorded_free = args_out.read_text(encoding="utf-8").splitlines()
             self.assertNotIn("--game", recorded_free)
+            self.assertIn("--world=PAMPA", recorded_free)
             self.assertIn("--audio-out=default", recorded_free)
 
     def test_starts_and_stops_owned_academy_and_reuses_external(self):

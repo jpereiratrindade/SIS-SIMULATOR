@@ -1,5 +1,5 @@
 extends Control
-## Clean DJI RC 2 / DJI Fly HUD with tactical top-down minimap and optional F1 diagnostics.
+## Clean DJI RC 2 / DJI Fly HUD with multi-world tactical minimap and optional F1 diagnostics.
 const GameAvatars = preload("res://game_avatars.gd")
 
 const INK := Color("e9f1f6")
@@ -80,6 +80,7 @@ func _draw_minimap(rect: Rect2) -> void:
 	var half := minf(inner.size.x, inner.size.y) * 0.5
 	const WORLD_RANGE := 55.0
 	var scale := half / WORLD_RANGE
+	var world_id := str(data.get("world_id", "LEGACY"))
 	var drone_xz: Vector2 = data.get("drone_pos_xz", Vector2.ZERO)
 	var home_xz: Vector2 = data.get("home_pos_xz", Vector2.ZERO)
 
@@ -92,32 +93,76 @@ func _draw_minimap(rect: Rect2) -> void:
 	var to_map := func(wx: float, wz: float) -> Vector2:
 		return c + Vector2(wx - drone_xz.x, wz - drone_xz.y) * scale
 
-	# Dirt trail line (x = 14 + sin(z * 0.045) * 3)
-	var trail_pts := PackedVector2Array()
-	for step_i in range(-7, 8):
-		var tz := drone_xz.y + float(step_i) * 8.0
-		var tx := 14.0 + sin(tz * 0.045) * 3.0
-		var mp: Vector2 = to_map.call(tx, tz)
-		if inner.has_point(mp):
-			trail_pts.append(mp)
-	if trail_pts.size() >= 2:
-		draw_polyline(trail_pts, Color(0.45, 0.36, 0.24, 0.55), 3.0, true)
+	# World-specific ground overlays
+	if world_id == "LEGACY":
+		var trail_pts := PackedVector2Array()
+		for step_i in range(-7, 8):
+			var tz := drone_xz.y + float(step_i) * 8.0
+			var tx := 14.0 + sin(tz * 0.045) * 3.0
+			var mp: Vector2 = to_map.call(tx, tz)
+			if inner.has_point(mp):
+				trail_pts.append(mp)
+		if trail_pts.size() >= 2:
+			draw_polyline(trail_pts, Color(0.45, 0.36, 0.24, 0.55), 3.0, true)
+	elif world_id == "ARENA":
+		var a0: Vector2 = _clamp_to_rect(to_map.call(-50.0, -50.0), inner)
+		var a1: Vector2 = _clamp_to_rect(to_map.call(50.0, 50.0), inner)
+		draw_rect(Rect2(a0, a1 - a0), Color("29485e"), false, 1.2)
 
-	# World obstacles (trees, tower, fence, cables, poles)
+	# Non-landable zones (e.g. PAMPA pond)
+	for nlz in data.get("world_no_land_zones", []):
+		if not nlz is Dictionary:
+			continue
+		var zc: Vector3 = nlz.get("center", Vector3.ZERO)
+		var zp: Vector2 = to_map.call(zc.x, zc.z)
+		if zp.distance_to(c) <= half + 12.0:
+			var zr := clampf(float(nlz.get("radius", 8.0)) * scale, 4.0, 26.0)
+			if inner.has_point(zp):
+				draw_circle(zp, zr, Color(0.14, 0.42, 0.68, 0.70))
+				draw_arc(zp, zr, 0.0, TAU, 20, CYAN, 1.0, true)
+
+	# Experimental agricultural plots (FARM)
+	for pl in data.get("world_plots", []):
+		if not pl is Dictionary:
+			continue
+		var pc: Vector3 = pl.get("center", Vector3.ZERO)
+		var ps: Vector2 = pl.get("size", Vector2(18.0, 14.0))
+		var p0: Vector2 = to_map.call(pc.x - ps.x * 0.5, pc.z - ps.y * 0.5)
+		var p1: Vector2 = to_map.call(pc.x + ps.x * 0.5, pc.z + ps.y * 0.5)
+		if inner.has_point(p0) or inner.has_point(p1):
+			var cp0 := _clamp_to_rect(p0, inner)
+			var cp1 := _clamp_to_rect(p1, inner)
+			var prect := Rect2(cp0, cp1 - cp0)
+			if prect.size.x >= 2.0 and prect.size.y >= 2.0:
+				draw_rect(prect, Color(0.18, 0.45, 0.25, 0.50), true)
+				draw_rect(prect, Color(0.44, 0.88, 0.66, 0.70), false, 1.0)
+
+	# Obstacles (trees, towers, buildings, fences, cables, poles)
 	var obs_list: Array = data.get("obstacles", [])
 	for item in obs_list:
 		if not item is Dictionary:
 			continue
 		var kind := str(item.get("kind", ""))
+		var o_type := str(item.get("type", "cylinder"))
 		var oc: Vector3 = item.get("center", Vector3.ZERO)
-		if kind == "fence":
-			var p0: Vector2 = to_map.call(oc.x, -12.0)
-			var p1: Vector2 = to_map.call(oc.x, -88.0)
+		if kind == "fence" or (kind.is_empty() and o_type == "box"):
+			var he: Vector3 = item.get("half_extents", Vector3(1.0, 1.0, 1.0))
+			var p0: Vector2 = to_map.call(oc.x - he.x, oc.z - he.z)
+			var p1: Vector2 = to_map.call(oc.x + he.x, oc.z + he.z)
 			if inner.has_point(p0) or inner.has_point(p1):
-				draw_line(_clamp_to_rect(p0, inner), _clamp_to_rect(p1, inner), Color("7a654a"), 2.0)
+				draw_line(_clamp_to_rect(p0, inner), _clamp_to_rect(p1, inner), Color("7a654a"), 1.8)
+		elif kind == "building":
+			var he_b: Vector3 = item.get("half_extents", Vector3(4.0, 2.0, 4.0))
+			var b0: Vector2 = to_map.call(oc.x - he_b.x, oc.z - he_b.z)
+			var b1: Vector2 = to_map.call(oc.x + he_b.x, oc.z + he_b.z)
+			if inner.has_point(b0) or inner.has_point(b1):
+				var cb0 := _clamp_to_rect(b0, inner)
+				var cb1 := _clamp_to_rect(b1, inner)
+				draw_rect(Rect2(cb0, cb1 - cb0), Color(0.45, 0.36, 0.30, 0.85), true)
 		elif kind == "cable":
-			var c0: Vector2 = to_map.call(oc.x, -18.0)
-			var c1: Vector2 = to_map.call(oc.x, -66.0)
+			var he_c: Vector3 = item.get("half_extents", Vector3(0.5, 0.5, 24.0))
+			var c0: Vector2 = to_map.call(oc.x, oc.z - he_c.z)
+			var c1: Vector2 = to_map.call(oc.x, oc.z + he_c.z)
 			if inner.has_point(c0) or inner.has_point(c1):
 				draw_line(_clamp_to_rect(c0, inner), _clamp_to_rect(c1, inner), Color("94a3b8"), 1.5)
 		elif kind == "tree":
@@ -132,9 +177,24 @@ func _draw_minimap(rect: Rect2) -> void:
 				draw_circle(tw, 4.5, Color("ef4444"))
 				draw_arc(tw, 6.0, 0.0, TAU, 16, INK, 1.0, true)
 		elif kind == "pole":
-			var pl: Vector2 = to_map.call(oc.x, oc.z)
-			if inner.has_point(pl):
-				draw_circle(pl, 2.5, AMBER)
+			var pl_p: Vector2 = to_map.call(oc.x, oc.z)
+			if inner.has_point(pl_p):
+				draw_circle(pl_p, 2.5, AMBER)
+		else:
+			var gp: Vector2 = to_map.call(oc.x, oc.z)
+			if inner.has_point(gp):
+				draw_circle(gp, 2.5, MUTED)
+
+	# World targets (bovine herd in PAMPA)
+	for tgt in data.get("world_targets", []):
+		if not tgt is Dictionary:
+			continue
+		if str(tgt.get("type", "")) != "bovine":
+			continue
+		var tv: Vector3 = tgt.get("pos", Vector3.ZERO)
+		var tp2: Vector2 = to_map.call(tv.x, tv.z)
+		if inner.has_point(tp2):
+			draw_circle(tp2, 2.0, Color("f59e0b") if bool(tgt.get("primary", false)) else Color("d6b48a"))
 
 	# Game Mode checkpoints & route
 	var g_info: Dictionary = data.get("game", {})
@@ -202,7 +262,7 @@ func _draw_minimap(rect: Rect2) -> void:
 		draw_line(wc - wdir * 7.0, wc + wdir * 7.0, wcol, 1.8)
 		draw_circle(wc + wdir * 7.0, 2.0, wcol)
 	_text(inner.position + Vector2(inner.size.x - 36.0, 36.0), "%.0fm/s" % wspd, 9, AMBER if gust_on else MUTED)
-	_text(inner.position + Vector2(6.0, 12.0), "N", 9, MUTED)
+	_text(inner.position + Vector2(6.0, 12.0), "N • %s" % world_id, 9, MUTED)
 	_text(inner.position + Vector2(5.0, inner.size.y - 5.0), "MINIMAPA", 9, MUTED)
 
 func _draw_proximity_arcs(w: float, h: float, prox: Dictionary) -> void:
@@ -221,57 +281,79 @@ func _draw_proximity_arcs(w: float, h: float, prox: Dictionary) -> void:
 		draw_arc(c, 92.0, float(item[1]), float(item[2]), 18, col, 3.5, true)
 		_text(c + item[3], "%.1fm" % d, 12, col)
 
-func _draw_game_scoreboard(w: float, g_hud: Dictionary) -> void:
+func _draw_game_scoreboard(w: float, g_hud: Dictionary, m_hud: Dictionary, mission_active: bool) -> void:
 	var box := Rect2(w * 0.5 - 220.0, 54.0, 440.0, 52.0)
 	var av_id := str(g_hud.get("avatar_id", "falcon"))
 	var av := GameAvatars.get_by_id(av_id)
 	var av_col: Color = av["accent"]
-	var g_fin := bool(g_hud.get("finished", false))
-	_panel(box, AMBER if g_fin else av_col, 0.88)
+	var fin := bool(m_hud.get("finished", false)) if mission_active else bool(g_hud.get("finished", false))
+	_panel(box, AMBER if fin else av_col, 0.88)
 
 	var av_center := Vector2(box.position.x + 26.0, box.position.y + 26.0)
 	GameAvatars.draw_avatar(self, av_center, 17.0, av_id, true)
 	_text(Vector2(box.position.x + 50.0, box.position.y + 20.0), str(g_hud.get("player_name", "PILOTO")), 11, INK, 92.0)
 	var streak := int(g_hud.get("streak", 0))
-	if streak >= 2:
+	if not mission_active and streak >= 2:
 		_text(Vector2(box.position.x + 50.0, box.position.y + 35.0), "STREAK x%d" % streak, 10, AMBER, 92.0)
 	else:
 		_text(Vector2(box.position.x + 50.0, box.position.y + 35.0), str(av["name"]), 10, av_col, 92.0)
+
+	if mission_active:
+		_text(Vector2(box.position.x + 50.0, box.position.y + 47.0), str(data.get("world_id", "PAMPA")), 9, MUTED, 92.0)
+		var m_sc := int(m_hud.get("score", 0))
+		var cx_m := box.position.x + 150.0
+		_text(Vector2(cx_m, box.position.y + 20.0), "SCORE %05d" % m_sc, 15, Color("fbbf24") if fin else GREEN, 155.0)
+		var done_n := int(m_hud.get("done_count", 0))
+		var tot_n := int(m_hud.get("total_count", 3))
+		var all_done := bool(m_hud.get("all_targets_done", false))
+		var m_msg := "MEDALHA %s" % str(m_hud.get("medal", "CONCLUÍDO")) if fin else ("POUSE NO HOME PAD!" if all_done else "ALVOS %d/%d • FOTO (K)" % [done_n, tot_n])
+		_text(Vector2(cx_m, box.position.y + 42.0), m_msg, 11, AMBER if all_done else CYAN, 170.0)
+		var t_m := float(m_hud.get("time_left_s", 180.0))
+		var tm_col := RED if t_m <= 15.0 else (AMBER if t_m <= 30.0 else INK)
+		_text(Vector2(box.position.x + 332.0, box.position.y + 26.0), _format_rec(t_m), 20, tm_col, 98.0)
+		_text(Vector2(box.position.x + 332.0, box.position.y + 43.0), "REC %d" % int(g_hud.get("best_score", 0)), 10, MUTED, 98.0)
+		return
+
 	_text(Vector2(box.position.x + 50.0, box.position.y + 47.0), "FOTO %d/4" % int(g_hud.get("photos_awarded", 0)), 9, MUTED, 92.0)
 
 	var sc := int(g_hud.get("score", 0))
 	var cx := box.position.x + 150.0
-	_text(Vector2(cx, box.position.y + 20.0), "SCORE %05d" % sc, 15, Color("fbbf24") if g_fin else GREEN, 155.0)
+	_text(Vector2(cx, box.position.y + 20.0), "SCORE %05d" % sc, 15, Color("fbbf24") if fin else GREEN, 155.0)
 
 	var n_cp := int(g_hud.get("next_cp", 0))
 	var tot_cp := int(g_hud.get("total_cp", 5))
 	for i in range(tot_cp):
-		var rc := Vector2(cx + 6.0 + float(i) * 20.0, box.position.y + 32.0)
-		var dot_col := GREEN if i < n_cp else (AMBER if i == n_cp and not g_fin else Color("2c4557"))
+		var rc := Vector2(cx + 6.0 + float(i) * 18.0, box.position.y + 32.0)
+		var dot_col := GREEN if i < n_cp else (AMBER if i == n_cp and not fin else Color("2c4557"))
 		if i < n_cp:
-			draw_circle(rc, 5.2, dot_col)
+			draw_circle(rc, 4.8, dot_col)
 		else:
-			draw_arc(rc, 5.2, 0.0, TAU, 16, dot_col, 1.8, true)
-			if i == n_cp and not g_fin:
-				draw_circle(rc, 2.2, AMBER)
-	var hc := Vector2(cx + 6.0 + float(tot_cp) * 20.0 + 3.0, box.position.y + 32.0)
-	var home_ready := n_cp >= tot_cp and not g_fin
-	draw_circle(hc, 6.2, Color("fbbf24") if home_ready else Color("172b39"))
-	draw_arc(hc, 6.2, 0.0, TAU, 16, AMBER if home_ready else Color("3b5769"), 1.3, true)
+			draw_arc(rc, 4.8, 0.0, TAU, 16, dot_col, 1.8, true)
+			if i == n_cp and not fin:
+				draw_circle(rc, 2.0, AMBER)
+	var hc := Vector2(cx + 6.0 + float(tot_cp) * 18.0 + 3.0, box.position.y + 32.0)
+	var home_ready := n_cp >= tot_cp and not fin
+	draw_circle(hc, 6.0, Color("fbbf24") if home_ready else Color("172b39"))
+	draw_arc(hc, 6.0, 0.0, TAU, 16, AMBER if home_ready else Color("3b5769"), 1.3, true)
 	_text(hc + Vector2(-3.0, 3.0), "H", 8, Color("0a1720") if home_ready else MUTED)
 
-	var cp_msg := "MEDALHA %s" % str(g_hud.get("medal", "CONCLUÍDO")) if g_fin else ("POUSE NO HOME! (%.0fm)" % float(g_hud.get("next_cp_dist", 0.0)) if n_cp >= tot_cp else "ANEL %d/%d • %.0fm" % [n_cp + 1, tot_cp, float(g_hud.get("next_cp_dist", 0.0))])
+	var cp_msg := "MEDALHA %s" % str(g_hud.get("medal", "CONCLUÍDO")) if fin else ("POUSE NO HOME! (%.0fm)" % float(g_hud.get("next_cp_dist", 0.0)) if n_cp >= tot_cp else "ANEL %d/%d • %.0fm" % [n_cp + 1, tot_cp, float(g_hud.get("next_cp_dist", 0.0))])
 	_text(Vector2(cx, box.position.y + 47.0), cp_msg, 10, AMBER if home_ready else INK, 165.0)
 
-	var t_left := float(g_hud.get("time_left_s", 120.0))
-	var t_col := RED if t_left <= 15.0 else (AMBER if t_left <= 30.0 else INK)
+	var unlim := bool(g_hud.get("unlimited_time", false))
 	var rx := box.position.x + 332.0
-	_text(Vector2(rx, box.position.y + 26.0), _format_rec(t_left), 20, t_col, 98.0)
-	var best_sc := int(g_hud.get("best_score", 0))
-	if sc > best_sc and sc > 0:
-		_text(Vector2(rx, box.position.y + 43.0), "★ RECORDE!", 10, Color("fbbf24"), 98.0)
+	if unlim:
+		_text(Vector2(rx, box.position.y + 26.0), _format_rec(float(g_hud.get("elapsed_s", 0.0))), 20, CYAN, 98.0)
+		_text(Vector2(rx, box.position.y + 43.0), "CURSO LIVRE", 10, MUTED, 98.0)
 	else:
-		_text(Vector2(rx, box.position.y + 43.0), "REC %d" % best_sc, 10, MUTED, 98.0)
+		var t_left := float(g_hud.get("time_left_s", 120.0))
+		var t_col := RED if t_left <= 15.0 else (AMBER if t_left <= 30.0 else INK)
+		_text(Vector2(rx, box.position.y + 26.0), _format_rec(t_left), 20, t_col, 98.0)
+		var best_sc := int(g_hud.get("best_score", 0))
+		if sc > best_sc and sc > 0:
+			_text(Vector2(rx, box.position.y + 43.0), "★ RECORDE!", 10, Color("fbbf24"), 98.0)
+		else:
+			_text(Vector2(rx, box.position.y + 43.0), "REC %d" % best_sc, 10, MUTED, 98.0)
 
 func _draw_game_waypoint(w: float, h: float, g_hud: Dictionary) -> void:
 	if bool(g_hud.get("finished", false)) or not g_hud.has("target_screen_pos"):
@@ -356,10 +438,14 @@ func _draw() -> void:
 	var sig_pct: float = float(data.get("signal_pct", 100.0))
 	var apas_on: bool = bool(data.get("apas_enabled", true))
 	var mode_str := str(data.get("mode", "NORMAL"))
+	var world_str := str(data.get("world_id", "LEGACY"))
 	var g_hud: Dictionary = data.get("game", {})
+	var m_hud: Dictionary = data.get("mission", {})
 	var game_active := bool(g_hud.get("active", false))
+	var mission_active := bool(m_hud.get("active", false))
+	var banner_active := game_active or mission_active
 	var game_modal_open := bool(data.get("game_modal_open", false))
-	var show_game_hud := game_active and not game_modal_open
+	var show_game_hud := banner_active and not game_modal_open
 
 	if photo_flash > 0.01:
 		draw_rect(Rect2(0, 0, w, h), Color(1.0, 1.0, 1.0, photo_flash * 0.25), true)
@@ -388,9 +474,17 @@ func _draw() -> void:
 	var ac_online := bool(data.get("academy_online", false))
 	var ac_mode := str(data.get("academy_mode", ""))
 	var ac_label := str(data.get("academy_mode_label", "LOCAL"))
-	var ctx_txt := "MODO GAME • %s" % str(data.get("wind_profile", "BRISA")) if game_active else ("ACADEMY: %s" % ac_label if ac_online else str(data.get("scenario", "LIVRE")))
-	var ctx_col := GREEN if game_active else (_academy_color(ac_mode) if ac_online else CYAN)
-	_text(Vector2(204, 34), "%s  •  CAM %s" % [ctx_txt, str(data.get("camera", ""))], 11, ctx_col, maxf(120.0, w - 820.0))
+	var ctx_txt := ""
+	var ctx_col := CYAN
+	if mission_active or game_active:
+		ctx_txt = "%s • GAME • %s" % [world_str, str(data.get("wind_profile", "BRISA"))]
+		ctx_col = GREEN
+	elif ac_online:
+		ctx_txt = "%s • %s" % [world_str, ac_label]
+		ctx_col = _academy_color(ac_mode)
+	else:
+		ctx_txt = "%s • %s" % [world_str, str(data.get("scenario", "LIVRE"))]
+	_text(Vector2(198, 34), "%s  •  CAM %s" % [ctx_txt, str(data.get("camera", ""))], 11, ctx_col, maxf(120.0, w - 815.0))
 
 	# Right status icons inside top strip
 	var sx := w - 585.0
@@ -423,17 +517,21 @@ func _draw() -> void:
 	if not prox_dict.is_empty():
 		_draw_proximity_arcs(w, h, prox_dict)
 
-	# Game HUD (Scoreboard + Waypoint + Popups)
+	# Game / Mission HUD
 	if show_game_hud:
-		_draw_game_waypoint(w, h, g_hud)
-		_draw_game_scoreboard(w, g_hud)
-		_draw_game_popups(w, g_hud)
+		if game_active and not mission_active:
+			_draw_game_waypoint(w, h, g_hud)
+			_draw_game_popups(w, g_hud)
+		_draw_game_scoreboard(w, g_hud, m_hud, mission_active)
 
 	# Operational warnings & toasts (centered below top bar / game scoreboard)
 	var warn_msg := ""
 	var warn_col := AMBER
 	var smart_cd := float(data.get("smart_rth_countdown", -1.0))
-	if bool(data.get("critical_autoland", false)):
+	if bool(data.get("deferred_pending", false)):
+		warn_msg = "TROCA DE MUNDO/MISSÃO PENDENTE — POUSE E DESARME PARA APLICAR"
+		warn_col = AMBER
+	elif bool(data.get("critical_autoland", false)):
 		warn_msg = "BATERIA CRÍTICA <= 10% • POUSO AUTOMÁTICO (MOVA STICKS PARA DESVIAR)"
 		warn_col = RED
 	elif sig_pct <= 0.5:
@@ -492,7 +590,7 @@ func _draw() -> void:
 		)
 
 		var msg := "CONTROLE ATIVO" if armed else ("HOLD • centralize e rearme" if airborne else "ESPAÇO ou CSC • armar com sticks neutros")
-		if show_game_hud and str(g_hud.get("phase", "")) == "PLAYING" and not bool(g_hud.get("started", false)) and not bool(g_hud.get("finished", false)):
+		if show_game_hud and ((game_active and str(g_hud.get("phase", "")) == "PLAYING" and not bool(g_hud.get("started", false)) and not bool(g_hud.get("finished", false))) or (mission_active and not bool(m_hud.get("started", false)) and not bool(m_hud.get("finished", false)))):
 			msg = "PRONTO, %s! ARME (ESPAÇO / CSC) E DECOLE" % str(g_hud.get("player_name", "PILOTO"))
 		elif rth_active:
 			msg = "RTH (%s) • mova sticks ou H/P para retomar" % str(data.get("rth_phase", ""))
@@ -533,7 +631,7 @@ func _draw() -> void:
 		_panel(Rect2(16, h - 52, w - 32, 38))
 		_text(
 			Vector2(26, h - 28),
-			"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  F6 Áudio  F4 Game  F5 Hall  F1 Ocultar Diag",
+			"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  F6 Áudio  F7 Mundo  F4 Game  F5 Hall  F1 Diag",
 			10,
 			INK,
 			w - 52

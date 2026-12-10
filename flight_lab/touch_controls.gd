@@ -47,6 +47,7 @@ func _build_ui() -> void:
 	_left_box.add_child(_make_btn("home", "HOME (H)", "toggle_rth", 92.0, 28.0))
 	_left_box.add_child(_make_btn("pause", "PAUSE (P)", "flight_pause", 92.0, 28.0))
 	_left_box.add_child(_make_btn("mode", "MODO: NORM", "cycle_mode", 92.0, 28.0))
+	_left_box.add_child(_make_btn("world", "MUNDO: LEG", "cycle_world", 92.0, 28.0))
 
 	_right_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_box.add_theme_constant_override("separation", 6)
@@ -104,6 +105,7 @@ func update_state(snap: Dictionary) -> void:
 	_style_btn(b_pause, Color("4b3511") if pause else Color("10202b"), Color("ffc777") if pause else Color("2f4b5e"), Color("ffffff"))
 
 	_buttons["mode"].text = "MODO: " + mode_str.substr(0, 4)
+	_buttons["world"].text = "MUNDO: " + str(snap.get("world_id", "LEGACY"))
 
 	var muted := bool(snap.get("sound_muted", false))
 	var b_sound: Button = _buttons["sound"]

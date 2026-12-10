@@ -10,6 +10,8 @@ signal player_name_changed(new_name: String)
 signal time_limit_selected(limit_s: float)
 signal wind_profile_selected(profile: String)
 signal gust_mode_selected(g_mode: int)
+signal world_selected(world_id: String)
+signal train_in_world_requested(world_id: String)
 signal hall_reset_requested()
 signal menu_toggled()
 signal hall_toggled()
@@ -67,6 +69,9 @@ var _avatar_cards: Dictionary = {} # id -> {btn, portrait, accent}
 var _time_btns: Dictionary = {} # int(sec) -> Button
 var _wind_btns: Dictionary = {} # profile -> Button
 var _gust_btns: Dictionary = {} # int(mode) -> Button
+var _world_btns: Dictionary = {} # world_id -> Button
+var _world_hint_lbl := Label.new()
+var _selected_world_id: String = "LEGACY"
 var _btn_play := Button.new()
 var _btn_continue := Button.new()
 var _lobby_hall_list := VBoxContainer.new()
@@ -202,10 +207,10 @@ func _build_lobby_panel() -> void:
 	body.add_theme_constant_override("separation", 16)
 	root.add_child(body)
 
-	# Left column: Avatar spotlight + picker + time + PLAY
+	# Left column: Avatar spotlight + picker + world + time + wind + PLAY
 	var left := VBoxContainer.new()
 	left.custom_minimum_size = Vector2(510, 0)
-	left.add_theme_constant_override("separation", 10)
+	left.add_theme_constant_override("separation", 6)
 	body.add_child(left)
 
 	var spot_card := PanelContainer.new()
@@ -273,7 +278,7 @@ func _build_lobby_panel() -> void:
 		var card_btn := Button.new()
 		card_btn.focus_mode = Control.FOCUS_NONE
 		card_btn.mouse_filter = Control.MOUSE_FILTER_STOP
-		card_btn.custom_minimum_size = Vector2(164, 58)
+		card_btn.custom_minimum_size = Vector2(164, 52)
 		_style_btn(card_btn, BG_CARD, Color("2e4a5d"), INK, 11, 1)
 		card_btn.pressed.connect(func() -> void:
 			avatar_selected.emit(av_id)
@@ -314,6 +319,29 @@ func _build_lobby_panel() -> void:
 
 		av_grid.add_child(card_btn)
 		_avatar_cards[av_id] = {"btn": card_btn, "portrait": p, "accent": av_accent}
+
+	# World selector
+	var world_row := HBoxContainer.new()
+	world_row.add_theme_constant_override("separation", 6)
+	left.add_child(world_row)
+	world_row.add_child(_make_lbl("MUNDO:", 11, MUTED))
+	for w_def in [
+		{"id": "LEGACY", "label": "CAMPO ORIG."},
+		{"id": "ARENA", "label": "ARENA 3D"},
+		{"id": "PAMPA", "label": "PAMPA"},
+		{"id": "FARM", "label": "FAZENDA"},
+	]:
+		var w_id := str(w_def["id"])
+		var b_wd := _make_btn(str(w_def["label"]), Vector2(106, 26), BG_CARD, Color("324b5c"), INK, 10)
+		b_wd.pressed.connect(func() -> void:
+			_selected_world_id = w_id
+			world_selected.emit(w_id)
+		)
+		world_row.add_child(b_wd)
+		_world_btns[w_id] = b_wd
+
+	_world_hint_lbl = _make_lbl("LEGACY • Campo experimental com torre 14m, cabos e árvores", 10, CYAN)
+	left.add_child(_world_hint_lbl)
 
 	# Time presets
 	var time_row := HBoxContainer.new()
@@ -415,9 +443,16 @@ func _build_lobby_panel() -> void:
 	var ftr := HBoxContainer.new()
 	ftr.add_theme_constant_override("separation", 10)
 	root.add_child(ftr)
-	var tip := _make_lbl("Dica: passe pelos 5 anéis em sequência para bônus Streak, tire até 4 fotos (K) e pouse no Home Pad!", 11, MUTED)
+	var tip := _make_lbl("Escolha um Mundo para treinar ou jogar!", 11, MUTED)
 	tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ftr.add_child(tip)
+
+	var btn_train := _make_btn("🎓 TREINAR NESTE MUNDO", Vector2(174, 32), Color("112e3d"), CYAN, CYAN, 11)
+	btn_train.pressed.connect(func() -> void:
+		blur_text_input()
+		train_in_world_requested.emit(_selected_world_id)
+	)
+	ftr.add_child(btn_train)
 
 	_btn_continue = _make_btn("CONTINUAR VOO", Vector2(138, 32), Color("123244"), CYAN, CYAN, 12)
 	_btn_continue.visible = false
@@ -626,7 +661,7 @@ func _layout() -> void:
 		_hide_all_views()
 		return
 	var lw := minf(980.0, w - 36.0)
-	var lh := minf(620.0, h - 28.0)
+	var lh := minf(648.0, h - 24.0)
 	_lobby_panel.position = Vector2((w - lw) * 0.5, (h - lh) * 0.5)
 	_lobby_panel.size = Vector2(lw, lh)
 
@@ -672,10 +707,10 @@ func is_modal_open() -> bool:
 	if showing_hall:
 		return true
 	var g: Dictionary = _last_snap.get("game", {})
-	if not bool(g.get("active", false)):
-		return false
 	var ph := str(g.get("phase", "INACTIVE"))
-	return ph == "LOBBY" or ph == "RESULTS"
+	if ph == "LOBBY" or ph == "RESULTS":
+		return true
+	return false
 
 func is_text_editing() -> bool:
 	return _lobby_panel.visible and _name_input.has_focus()
@@ -843,34 +878,39 @@ func update_state(snap: Dictionary) -> void:
 		return
 
 	var g: Dictionary = snap.get("game", {})
+	var m: Dictionary = snap.get("mission", {})
 	var game_active := bool(g.get("active", false))
+	var mission_active := bool(m.get("active", false))
 	var ph := str(g.get("phase", "INACTIVE"))
+	var ui_active := game_active or mission_active or ph == "LOBBY" or ph == "RESULTS"
 
-	if not game_active and not showing_hall:
+	if not ui_active and not showing_hall:
 		_hide_all_views()
 		return
 
 	var modal := is_modal_open()
 	_backdrop.visible = modal
 	_hall_panel.visible = showing_hall
-	_lobby_panel.visible = (not showing_hall) and game_active and ph == "LOBBY"
-	_results_panel.visible = (not showing_hall) and game_active and ph == "RESULTS"
-	_hud_strip.visible = (not showing_hall) and game_active and ph == "PLAYING" and w >= 1060.0
+	_lobby_panel.visible = (not showing_hall) and ui_active and ph == "LOBBY"
+	_results_panel.visible = (not showing_hall) and ui_active and ph == "RESULTS"
+	_hud_strip.visible = (not showing_hall) and ui_active and ph == "PLAYING" and w >= 1060.0
 
 	var av_id := str(g.get("avatar_id", "falcon"))
 	var p_name := str(g.get("player_name", "FALCON"))
 	var limit_s := float(g.get("time_limit_s", _selected_limit_s))
 	_selected_limit_s = limit_s
 	var hall_rev := int(g.get("hall_revision", 0))
-	var sc := int(g.get("score", 0))
+	var sc := int(m.get("score", g.get("score", 0))) if mission_active else int(g.get("score", 0))
 	var out_str := str(g.get("outcome", ""))
-	var started_flag := bool(g.get("started", false))
-	var finished_flag := bool(g.get("finished", false))
+	var started_flag := bool(m.get("started", false)) if mission_active else bool(g.get("started", false))
+	var finished_flag := bool(m.get("finished", false)) if mission_active else bool(g.get("finished", false))
 	var w_prof := str(g.get("wind_profile", "ALEATORIO"))
 	var g_mode := int(g.get("gust_mode", 3))
+	var wid := str(g.get("selected_world_id", snap.get("world_id", "LEGACY")))
+	_selected_world_id = wid
 
-	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d" % [
-		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode
+	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d|%s" % [
+		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode, wid
 	]
 	if key == _last_render_key:
 		return
@@ -902,6 +942,19 @@ func update_state(snap: Dictionary) -> void:
 			var c_acc: Color = item["accent"]
 			c_port.set_avatar(str(k), is_sel)
 			_style_btn(c_btn, Color("122a3b") if is_sel else BG_CARD, c_acc if is_sel else Color("2b485c"), INK, 11, 2 if is_sel else 1)
+
+		for wid_key in _world_btns.keys():
+			var wdb: Button = _world_btns[wid_key]
+			var active_wd := (str(wid_key) == wid)
+			_style_btn(wdb, Color("123244") if active_wd else BG_CARD, GREEN if active_wd else Color("324b5c"), GREEN if active_wd else MUTED, 10, 2 if active_wd else 1)
+
+		var w_hints := {
+			"LEGACY": "LEGACY • Campo original (torre 14m, cabos, árvores e 5 anéis)",
+			"ARENA": "ARENA • Pista 100x100m limpa para circuitos de velocidade e precisão",
+			"PAMPA": "PAMPA • Campo sul-brasileiro com açude, potreiros e 17 bovinos (Cadê o boi?)",
+			"FARM": "FAZENDA • 6 parcelas experimentais, galpão e mangueira (Olhar de pesquisador)",
+		}
+		_world_hint_lbl.text = str(w_hints.get(wid, wid))
 
 		for sec_key in _time_btns.keys():
 			var tb: Button = _time_btns[sec_key]

@@ -134,6 +134,7 @@ func _normalize_entry(raw: Dictionary) -> Dictionary:
 		"player_name": sanitize_name(str(raw.get("player_name", fallback_name)), fallback_name),
 		"avatar_id": av_id,
 		"avatar_name": str(av["name"]),
+		"world_id": str(raw.get("world_id", "LEGACY")),
 		"score": maxi(0, int(raw.get("score", 0))),
 		"medal": str(raw.get("medal", "CONCLUÍDO")),
 		"checkpoints": clampi(int(raw.get("checkpoints", 0)), 0, 5),
@@ -213,6 +214,7 @@ func load_profile() -> Dictionary:
 		"time_limit_s": 120.0,
 		"wind_profile": "ALEATORIO",
 		"gust_mode": 3,
+		"world_id": "LEGACY",
 		"runs_count": 0,
 		"best_score": 0,
 		"best_medal": "",
@@ -232,6 +234,10 @@ func load_profile() -> Dictionary:
 				wp = "ALEATORIO"
 			defaults["wind_profile"] = wp
 			defaults["gust_mode"] = clampi(int(parsed.get("gust_mode", 3)), 0, 3)
+			var wid := str(parsed.get("world_id", "LEGACY")).to_upper()
+			if not (wid in ["LEGACY", "ARENA", "PAMPA", "FARM"]):
+				wid = "LEGACY"
+			defaults["world_id"] = wid
 			defaults["runs_count"] = maxi(0, int(parsed.get("runs_count", 0)))
 			defaults["best_score"] = maxi(0, int(parsed.get("best_score", 0)))
 			defaults["best_medal"] = str(parsed.get("best_medal", ""))
@@ -262,6 +268,15 @@ func set_profile_wind(wind_profile: String, gust_mode: int) -> void:
 		wp = "ALEATORIO"
 	profile["wind_profile"] = wp
 	profile["gust_mode"] = clampi(gust_mode, 0, 3)
+	save_profile()
+
+func set_profile_world(world_id: String) -> void:
+	if profile.is_empty():
+		load_profile()
+	var wid := world_id.strip_edges().to_upper()
+	if not (wid in ["LEGACY", "ARENA", "PAMPA", "FARM"]):
+		wid = "LEGACY"
+	profile["world_id"] = wid
 	save_profile()
 
 func _medal_rank(medal: String) -> int:

@@ -44,6 +44,7 @@ Opções úteis do `sis-simulator`:
 - `--audio-out hdmi|default`: direciona o áudio do Flight Lab para a saída **HDMI** por padrão (`default` usa o dispositivo padrão do sistema)
 - `--no-flight` (sinônimos `--bridge-only`, `--monitor`): inicia apenas os serviços web/bridge sem abrir o Godot
 - `--no-bridge`: inicia apenas o simulador Godot (e o Academy, se ativo) sem bridge do RC 2
+- `--world LEGACY|ARENA|PAMPA|FARM`: inicia direto em um dos 4 mundos disponíveis (funciona em Modo Game e em Voo Livre/Treinamento)
 - `--scene CAMINHO.glb`: carrega um cenário GLB no Flight Lab
 - `--renderer gl_compatibility`: altera o renderer do Godot (padrão `forward_plus`)
 - `--toolbox NOME`: força execução da bridge no toolbox indicado (padrão `dji-rc2`)
@@ -103,13 +104,16 @@ O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a brid
   - **Dial Esquerdo (`ABS_RY`)**: dedicado exclusivamente à inclinação do gimbal (`-90°` nadir até `+30°`, refletido na câmera FPV e no modelo 3D).
   - **Dial Direito (`ABS_RZ`)**: dedicado exclusivamente ao zoom da câmera (`1.0x` a `4.0x`).
   - **Atalhos nos extremos dos Dials (`Desligado` por padrão)**: no DJI RC 2 (`RC331`), os botões físicos dedicados (Obturador, REC, RTH, C1/C2, C/N/S) não são transmitidos pelo firmware USB padrão (`06/01` entrega apenas os 4 sticks e os 2 dials). Por padrão, **Foto (`K`)**, **Filmagem (`V`)**, **Home/RTH (`H`)** e **Pause (`P`)** são acionados pelos botões clicáveis na tela do Flight Lab, pelo teclado ou pelo Monitor Web (onde também é possível habilitar atalhos opcionais nos dials em `Toque Rápido (Flick)` ou `Imediato (±80%)`).
-- **Controles na tela do Flight Lab e no Monitor Web**: botões clicáveis para **Foto**, **Filmagem (REC)**, **Modo Foto / Intervalo (`2s`/`5s`)**, **Home (RTH)**, **Set Home**, **Pause**, **Modo `C/N/S`**, **Cenários**, **Vento**, **GNSS/ATTI** e **APAS**.
+- **Controles na tela do Flight Lab e no Monitor Web**: botões clicáveis para **Foto**, **Filmagem (REC)**, **Modo Foto / Intervalo (`2s`/`5s`)**, **Home (RTH)**, **Set Home**, **Pause**, **Modo `C/N/S`**, **Mundo (`LEGACY` / `ARENA` / `PAMPA` / `FARM`)**, **Cenários**, **Vento**, **GNSS/ATTI** e **APAS**.
+- **Seleção de Mundos (Treinamento e Modo Game)**:
+  - **4 mundos integrados**: `LEGACY` (Campo experimental padrão), `ARENA` (Arena SISTER — circuito 3D), `PAMPA` (Bioma Pampa — monitoramento de rebanho bovino, açude e capões com repulsão ativa de copa) e `FARM` (Campo Experimental Agrícola — talhões, pivô, torre e linhas de inspeção).
+  - Troque o mundo ao vivo pelo botão `MUNDO:` na tela de Voo Livre/Treinamento, pela tecla `F7`, pelo seletor de mundo do Lobby do Modo Game (`🎓 TREINAR NESTE MUNDO` ou `▶ INICIAR JOGO`), por `--world=<ID>` no `sis-simulator` ou pelo Portal Academy (`:8796`).
 - **Chave C / N / S**, **Flight Pause**, **Home (RTH com altitude configurável + Set Home Point)**, **Foco (AF)**, **Foto/Shutter (PNG + JSON em `~/Pictures/SIS-SIMULATOR/`)**, **Gravação (REC + JSON de clipe)** e **botões personalizáveis C1 / C2**: disponíveis no painel web, na tela do simulador e por atalhos de teclado no Flight Lab:
   - `1` / `2`: alternar `RC 2` / `Teclado` (em solo) · `Espaço` ou `CSC`: armar/desarmar
   - `M`: modo `CINE / NORMAL / SPORT` · `P`: Flight Pause · `H`: ativar/cancelar Home (RTH) · `U`: Set Home Point
   - `C`: câmera (`EXTERNA / FPV / VLOS / ORBITAL`) · `G`: gimbal `0° / -90°` · `[` / `]`: inclinar gimbal · `-` / `=`: zoom
   - `F`: travar foco AF · `K`: tirar foto · `V`: iniciar/parar filmagem · `I`: alternar intervalo de foto (`Única / 2s / 5s`)
-  - `N`: próximo cenário de desafio · `B`: vento (`0 / 4 / 8 / 12 m/s`) · `T`: alternar GNSS/ATTI · `O`: alternar APAS · `X`: simular perda de sinal O4
+  - `N`: próximo cenário de desafio · `F7`: alternar mundo (`LEGACY / ARENA / PAMPA / FARM`) · `B`: vento (`0 / 4 / 8 / 12 m/s`) · `T`: alternar GNSS/ATTI · `O`: alternar APAS · `X`: simular perda de sinal O4
   - `F2` / `F3`: acionar `C1` / `C2` · `F4`: Modo Game / Escolher Avatar · `F5`: Hall de Pontuação · `F6`: alternar saída de áudio (`HDMI` / sistema) · `L`: som mudo · `F1`: diagnóstico HUD · `R`: reiniciar
 - **Desafios operacionais do dia a dia**:
   - 6 cenários práticos: `Livre`, `Inspeção & Foto` (Torre 14 m e postes/cabos aéreos), `Vento Forte + RTH` (12 m/s + rajadas), `Falha GNSS (ATTI)` (sem freio automático + deriva), `Bateria Crítica` (Smart RTH regressivo e pouso automático <= 10%) e `VLOS Nose-In` (comandos espelhados + radar Home).
@@ -129,6 +133,12 @@ backend `libusb1` antes de tentar novamente — evitando qualquer patch no códi
 original.
 
 ## Validar
+
+Testes unitários e de integração do portal Academy:
+
+```sh
+python3 -m unittest discover -s academy -t . -v
+```
 
 Testes unitários e de integração da bridge/launcher:
 
