@@ -73,7 +73,7 @@ func _layout() -> void:
 func update_state(snap: Dictionary) -> void:
 	if not visible:
 		return
-	var modal_open := bool(snap.get("game_modal_open", false)) or bool(snap.get("env_open", false))
+	var modal_open := bool(snap.get("game_modal_open", false)) or bool(snap.get("env_open", false)) or bool(snap.get("rc2_menu_open", false))
 	_left_box.visible = not modal_open
 	_right_box.visible = not modal_open
 	if modal_open:

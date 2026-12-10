@@ -572,6 +572,22 @@ func _draw() -> void:
 		_panel(Rect2(w * 0.5 - 250, cp_y, 500, 28), CYAN, 0.90)
 		_text(Vector2(w * 0.5 - 236, cp_y + 19.0), "CO-PILOT: " + cp_msg, 11, CYAN, 472)
 
+	var qm_prog := float(data.get("quick_menu_progress", 0.0))
+	var csc_prog_hud := float(data.get("csc_progress", 0.0))
+	var arm_prog_hud := float(data.get("rc2_arm_progress", 0.0))
+	if qm_prog > 0.04:
+		var qm_rect := Rect2(w * 0.5 - 150.0, alert_y, 300.0, 26.0)
+		_panel(qm_rect, CYAN, 0.92)
+		_text(Vector2(w * 0.5 - 134.0, alert_y + 18.0), "ABRINDO MENU RC 2... %d%%" % int(roundf(qm_prog * 100.0)), 11, CYAN, 268.0)
+	elif csc_prog_hud > 0.04:
+		var csc_rect := Rect2(w * 0.5 - 155.0, alert_y, 310.0, 26.0)
+		_panel(csc_rect, AMBER, 0.92)
+		_text(Vector2(w * 0.5 - 140.0, alert_y + 18.0), "CSC ARMANDO / DESARMANDO... %d%%" % int(roundf(csc_prog_hud * 100.0)), 11, AMBER, 280.0)
+	elif arm_prog_hud > 0.04:
+		var arm_rect := Rect2(w * 0.5 - 155.0, alert_y, 310.0, 26.0)
+		_panel(arm_rect, GREEN, 0.92)
+		_text(Vector2(w * 0.5 - 140.0, alert_y + 18.0), "%s %d%%" % [str(data.get("rc2_arm_hint", "ARMANDO...")), int(roundf(arm_prog_hud * 100.0))], 11, GREEN, 280.0)
+
 	# Bottom-left Tactical Minimap + Compact Telemetry + Status Pill
 	var bottom_pad := 48.0 if details else 0.0
 	if not game_modal_open:
@@ -591,7 +607,7 @@ func _draw() -> void:
 			462.0
 		)
 
-		var msg := "CONTROLE ATIVO" if armed else ("HOLD • centralize e rearme" if airborne else "ESPAÇO ou CSC • armar com sticks neutros")
+		var msg := "CONTROLE ATIVO" if armed else ("HOLD • centralize e rearme" if airborne else ("STICK ↑ (0,5s) ou CSC p/ decolar • Dials: RTH/Pause/Foto/REC • 2 Dials: Menu" if src_str == "RC2" else "ESPAÇO • armar com sticks neutros"))
 		if show_game_hud and ((game_active and str(g_hud.get("phase", "")) == "PLAYING" and not bool(g_hud.get("started", false)) and not bool(g_hud.get("finished", false))) or (mission_active and not bool(m_hud.get("started", false)) and not bool(m_hud.get("finished", false)))):
 			msg = "PRONTO, %s! ARME (ESPAÇO / CSC) E DECOLE" % str(g_hud.get("player_name", "PILOTO"))
 		elif rth_active:
@@ -638,7 +654,7 @@ func _draw() -> void:
 		_panel(Rect2(16, h - 52, w - 32, 38))
 		_text(
 			Vector2(26, h - 28),
-			"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  F6 Áudio  F7 Mundo  F8 Amb  F4 Game  F5 Hall  F1 Diag",
+			"1 RC2  2 Tecl  Esp/CSC Armar  H Home  U SetHome  P Pause  K Foto  V Film  N Desaf  B Vento  T GNSS  O APAS  L Som  F6 Áudio  F7 Mundo  F8 Amb  F9 MenuRC2  F4 Game  F5 Hall  F1 Diag",
 			10,
 			INK,
 			w - 52

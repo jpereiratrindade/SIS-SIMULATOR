@@ -227,7 +227,8 @@ func evaluate_control_state(
 	window_focused: bool,
 	modal_open: bool,
 	env_open: bool,
-	text_editing: bool
+	text_editing: bool,
+	quick_menu_open: bool = false
 ) -> Dictionary:
 	var rc_link_lost := (source == "RC2" and not rc_fresh)
 	var rc_link_reason := "OK"
@@ -246,8 +247,8 @@ func evaluate_control_state(
 	elif keyboard_focus_lost:
 		failsafe_reason = "KEYBOARD_FOCUS_LOST"
 
-	var ui_blocking := modal_open or env_open
-	var allow_rc2_control := (source == "RC2" and rc_fresh and not modal_open)
+	var ui_blocking := modal_open or env_open or quick_menu_open
+	var allow_rc2_control := (source == "RC2" and rc_fresh and not modal_open and not quick_menu_open)
 	var allow_keyboard_flight := (source == "TECLADO" and window_focused and not ui_blocking and not text_editing)
 	var allow_keyboard_shortcuts := (window_focused and not text_editing)
 	var allow_keyboard_camera := (window_focused and not ui_blocking and not text_editing)

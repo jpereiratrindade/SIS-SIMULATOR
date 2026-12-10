@@ -357,7 +357,7 @@
 
     syncSelect(el.selectC1, rc2.c1_action);
     syncSelect(el.selectC2, rc2.c2_action);
-    const trigMode = rc2.dial_trigger_mode || "off";
+    const trigMode = rc2.dial_trigger_mode || "flick";
     document.querySelectorAll("[data-dial-trigger-mode]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.dialTriggerMode === trigMode);
     });

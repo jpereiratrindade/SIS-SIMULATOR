@@ -74,13 +74,18 @@ var _world_hint_lbl := Label.new()
 var _selected_world_id: String = "LEGACY"
 var _btn_play := Button.new()
 var _btn_continue := Button.new()
+var _btn_train := Button.new()
+var _btn_exit := Button.new()
 var _lobby_hall_list := VBoxContainer.new()
 var _lobby_stats_lbl := Label.new()
+var _lobby_tip_lbl := Label.new()
+var _lobby_row_lbls: Dictionary = {}
 
 # Hall refs
 var _hall_rows_box := VBoxContainer.new()
 var _btn_reset_hall := Button.new()
 var _btn_hall_play := Button.new()
+var _hall_rc_lbl := Label.new()
 
 # Results refs
 var _res_banner_lbl := Label.new()
@@ -92,6 +97,25 @@ var _res_medal_lbl := Label.new()
 var _res_breakdown_box := VBoxContainer.new()
 var _res_hall_list := VBoxContainer.new()
 var _btn_retry := Button.new()
+var _btn_res_swap := Button.new()
+var _btn_res_hall := Button.new()
+var _btn_res_exit := Button.new()
+var _res_rc_lbl := Label.new()
+
+# RC 2 hands-free navigation state
+const RC_WORLD_ORDER := ["LEGACY", "ARENA", "PAMPA", "FARM"]
+const RC_TIME_ORDER := [120, 90, 150]
+const RC_WIND_ORDER := ["CALMO", "BRISA", "MODERADO", "FORTE", "ALEATORIO"]
+var _rc_lobby_row: int = 0 # 0: Mundo, 1: Avatar, 2: Tempo, 3: Vento, 4: Rajadas, 5: Ação
+var _rc_lobby_action: int = 0 # 0: Jogar, 1: Treinar, 2: Hall, 3: Sair
+var _rc_res_action: int = 0 # 0: Jogar novamente, 1: Lobby, 2: Hall, 3: Sair
+var _rc_wait_neutral: bool = false
+var _rc_was_modal: bool = false
+var _rc_nav_dir := Vector2i.ZERO
+var _rc_nav_hold_t: float = 0.0
+var _rc_nav_repeated: bool = false
+var _rc_dial_l_prev: int = 0
+var _rc_dial_r_prev: int = 0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -264,7 +288,9 @@ func _build_lobby_panel() -> void:
 	)
 	name_row.add_child(_name_input)
 
-	left.add_child(_make_lbl("ESCOLHA SEU AVATAR", 11, MUTED))
+	var l_av_hdr := _make_lbl("ESCOLHA SEU AVATAR", 11, MUTED)
+	left.add_child(l_av_hdr)
+	_lobby_row_lbls[1] = l_av_hdr
 
 	var av_grid := GridContainer.new()
 	av_grid.columns = 3
@@ -324,7 +350,9 @@ func _build_lobby_panel() -> void:
 	var world_row := HBoxContainer.new()
 	world_row.add_theme_constant_override("separation", 6)
 	left.add_child(world_row)
-	world_row.add_child(_make_lbl("MUNDO:", 11, MUTED))
+	var l_world_hdr := _make_lbl("MUNDO:", 11, MUTED)
+	world_row.add_child(l_world_hdr)
+	_lobby_row_lbls[0] = l_world_hdr
 	for w_def in [
 		{"id": "LEGACY", "label": "CAMPO ORIG."},
 		{"id": "ARENA", "label": "ARENA 3D"},
@@ -347,7 +375,9 @@ func _build_lobby_panel() -> void:
 	var time_row := HBoxContainer.new()
 	time_row.add_theme_constant_override("separation", 8)
 	left.add_child(time_row)
-	time_row.add_child(_make_lbl("TEMPO:", 11, MUTED))
+	var l_time_hdr := _make_lbl("TEMPO:", 11, MUTED)
+	time_row.add_child(l_time_hdr)
+	_lobby_row_lbls[2] = l_time_hdr
 	var presets := [
 		{"sec": 120, "label": "CLÁSSICO (2:00)"},
 		{"sec": 90, "label": "TURBO (1:30)"},
@@ -367,7 +397,9 @@ func _build_lobby_panel() -> void:
 	var wind_row := HBoxContainer.new()
 	wind_row.add_theme_constant_override("separation", 6)
 	left.add_child(wind_row)
-	wind_row.add_child(_make_lbl("VENTO:", 11, MUTED))
+	var l_wind_hdr := _make_lbl("VENTO:", 11, MUTED)
+	wind_row.add_child(l_wind_hdr)
+	_lobby_row_lbls[3] = l_wind_hdr
 	for wp_def in [
 		{"id": "CALMO", "label": "CALMO"},
 		{"id": "BRISA", "label": "BRISA"},
@@ -387,7 +419,9 @@ func _build_lobby_panel() -> void:
 	var gust_row := HBoxContainer.new()
 	gust_row.add_theme_constant_override("separation", 6)
 	left.add_child(gust_row)
-	gust_row.add_child(_make_lbl("RAJADAS:", 11, MUTED))
+	var l_gust_hdr := _make_lbl("RAJADAS:", 11, MUTED)
+	gust_row.add_child(l_gust_hdr)
+	_lobby_row_lbls[4] = l_gust_hdr
 	for gm_def in [
 		{"id": 0, "label": "OFF"},
 		{"id": 1, "label": "SUAVES"},
@@ -443,16 +477,16 @@ func _build_lobby_panel() -> void:
 	var ftr := HBoxContainer.new()
 	ftr.add_theme_constant_override("separation", 10)
 	root.add_child(ftr)
-	var tip := _make_lbl("Escolha um Mundo para treinar ou jogar!", 11, MUTED)
-	tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ftr.add_child(tip)
+	_lobby_tip_lbl = _make_lbl("Escolha um Mundo para treinar ou jogar!", 11, MUTED)
+	_lobby_tip_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ftr.add_child(_lobby_tip_lbl)
 
-	var btn_train := _make_btn("🎓 TREINAR NESTE MUNDO", Vector2(174, 32), Color("112e3d"), CYAN, CYAN, 11)
-	btn_train.pressed.connect(func() -> void:
+	_btn_train = _make_btn("🎓 TREINAR NESTE MUNDO", Vector2(174, 32), Color("112e3d"), CYAN, CYAN, 11)
+	_btn_train.pressed.connect(func() -> void:
 		blur_text_input()
 		train_in_world_requested.emit(_selected_world_id)
 	)
-	ftr.add_child(btn_train)
+	ftr.add_child(_btn_train)
 
 	_btn_continue = _make_btn("CONTINUAR VOO", Vector2(138, 32), Color("123244"), CYAN, CYAN, 12)
 	_btn_continue.visible = false
@@ -461,11 +495,11 @@ func _build_lobby_panel() -> void:
 	)
 	ftr.add_child(_btn_continue)
 
-	var btn_exit := _make_btn("SAIR DO MODO GAME", Vector2(154, 32), Color("36181f"), RED, RED, 11)
-	btn_exit.pressed.connect(func() -> void:
+	_btn_exit = _make_btn("SAIR DO MODO GAME", Vector2(154, 32), Color("36181f"), RED, RED, 11)
+	_btn_exit.pressed.connect(func() -> void:
 		exit_game_requested.emit()
 	)
-	ftr.add_child(btn_exit)
+	ftr.add_child(_btn_exit)
 
 func _build_hall_panel() -> void:
 	_hall_panel.add_theme_stylebox_override("panel", _make_box_style(BG_PANEL, GOLD, 2, 14))
@@ -518,9 +552,9 @@ func _build_hall_panel() -> void:
 	_btn_reset_hall.pressed.connect(_on_reset_hall_pressed)
 	ftr.add_child(_btn_reset_hall)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ftr.add_child(spacer)
+	_hall_rc_lbl = _make_lbl("RC 2: Foto / Dial R → Jogar  •  Dial R ← Voltar", 11, CYAN)
+	_hall_rc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ftr.add_child(_hall_rc_lbl)
 
 	var btn_back := _make_btn("← VOLTAR", Vector2(126, 34), Color("162736"), CYAN, CYAN, 12)
 	btn_back.pressed.connect(func() -> void:
@@ -615,27 +649,27 @@ func _build_results_panel() -> void:
 	)
 	act_row.add_child(_btn_retry)
 
-	var btn_swap := _make_btn("👤 TROCAR AVATAR", Vector2(168, 40), Color("162736"), CYAN, CYAN, 12)
-	btn_swap.pressed.connect(func() -> void:
+	_btn_res_swap = _make_btn("👤 TROCAR AVATAR", Vector2(168, 40), Color("162736"), CYAN, CYAN, 12)
+	_btn_res_swap.pressed.connect(func() -> void:
 		menu_toggled.emit()
 	)
-	act_row.add_child(btn_swap)
+	act_row.add_child(_btn_res_swap)
 
-	var btn_res_hall := _make_btn("🏆 HALL COMPLETO", Vector2(158, 40), Color("1f2937"), GOLD, GOLD, 12)
-	btn_res_hall.pressed.connect(func() -> void:
+	_btn_res_hall = _make_btn("🏆 HALL COMPLETO", Vector2(158, 40), Color("1f2937"), GOLD, GOLD, 12)
+	_btn_res_hall.pressed.connect(func() -> void:
 		open_hall()
 	)
-	act_row.add_child(btn_res_hall)
+	act_row.add_child(_btn_res_hall)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	act_row.add_child(spacer)
+	_res_rc_lbl = _make_lbl("RC 2: Stick ←→ escolhe · Dial R → confirma", 11, CYAN)
+	_res_rc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act_row.add_child(_res_rc_lbl)
 
-	var btn_res_exit := _make_btn("SAIR DO MODO GAME", Vector2(154, 40), Color("36181f"), RED, RED, 11)
-	btn_res_exit.pressed.connect(func() -> void:
+	_btn_res_exit = _make_btn("SAIR DO MODO GAME", Vector2(154, 40), Color("36181f"), RED, RED, 11)
+	_btn_res_exit.pressed.connect(func() -> void:
 		exit_game_requested.emit()
 	)
-	act_row.add_child(btn_res_exit)
+	act_row.add_child(_btn_res_exit)
 
 func _build_hud_strip() -> void:
 	_hud_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -763,6 +797,159 @@ func handle_escape() -> void:
 		resume_requested.emit()
 	elif ph == "LOBBY" or ph == "RESULTS":
 		exit_game_requested.emit()
+
+func _cycle_in_list(list_vals: Array, cur_val: Variant, step: int) -> Variant:
+	var idx := list_vals.find(cur_val)
+	if idx < 0:
+		idx = 0
+	return list_vals[posmod(idx + step, list_vals.size())]
+
+func _apply_lobby_rc_delta(dx: int) -> void:
+	var g: Dictionary = _last_snap.get("game", {})
+	match _rc_lobby_row:
+		0:
+			var next_w := str(_cycle_in_list(RC_WORLD_ORDER, _selected_world_id, dx))
+			_selected_world_id = next_w
+			world_selected.emit(next_w)
+		1:
+			var av_ids: Array[String] = []
+			for av in GameAvatars.get_all():
+				av_ids.append(str(av["id"]))
+			var cur_av := str(g.get("avatar_id", "falcon"))
+			avatar_selected.emit(str(_cycle_in_list(av_ids, cur_av, dx)))
+		2:
+			var next_t := int(_cycle_in_list(RC_TIME_ORDER, int(roundf(_selected_limit_s)), dx))
+			_selected_limit_s = float(next_t)
+			time_limit_selected.emit(float(next_t))
+		3:
+			var cur_wp := str(g.get("wind_profile", "ALEATORIO"))
+			wind_profile_selected.emit(str(_cycle_in_list(RC_WIND_ORDER, cur_wp, dx)))
+		4:
+			var cur_gm := int(g.get("gust_mode", 3))
+			gust_mode_selected.emit(posmod(cur_gm + dx, 4))
+		5:
+			_rc_lobby_action = posmod(_rc_lobby_action + dx, 4)
+	_last_render_key = ""
+
+func _confirm_lobby_rc() -> void:
+	blur_text_input()
+	if _rc_lobby_row < 5:
+		play_requested.emit(_selected_limit_s)
+		return
+	match _rc_lobby_action:
+		0:
+			play_requested.emit(_selected_limit_s)
+		1:
+			train_in_world_requested.emit(_selected_world_id)
+		2:
+			open_hall()
+		_:
+			exit_game_requested.emit()
+
+func _confirm_results_rc() -> void:
+	match _rc_res_action:
+		0:
+			play_requested.emit(_selected_limit_s)
+		1:
+			menu_toggled.emit()
+		2:
+			open_hall()
+		_:
+			exit_game_requested.emit()
+
+func confirm_rc2_current() -> void:
+	if showing_hall:
+		trigger_primary_action()
+	elif _lobby_panel.visible:
+		_confirm_lobby_rc()
+	elif _results_panel.visible:
+		_confirm_results_rc()
+
+func cancel_rc2_current() -> void:
+	if showing_hall:
+		close_hall()
+	elif _results_panel.visible:
+		menu_toggled.emit()
+	elif _lobby_panel.visible:
+		handle_escape()
+
+func handle_rc2_nav(dt: float, axes: Vector4, dials: Vector2, rc_fresh: bool) -> void:
+	var modal := is_modal_open()
+	if not modal or not rc_fresh:
+		_rc_was_modal = modal
+		return
+	if not _rc_was_modal:
+		_rc_was_modal = true
+		_rc_wait_neutral = true
+		_rc_nav_dir = Vector2i.ZERO
+		_rc_nav_hold_t = 0.0
+		_rc_nav_repeated = false
+		_rc_dial_l_prev = 0
+		_rc_dial_r_prev = 0
+	if _rc_wait_neutral:
+		if absf(dials.x) < 0.35 and absf(dials.y) < 0.35 and absf(axes.x) < 0.35 and absf(axes.y) < 0.35:
+			_rc_wait_neutral = false
+		else:
+			return
+
+	var dx := 0
+	var dy := 0
+	if axes.x >= 0.55:
+		dx = 1
+	elif axes.x <= -0.55:
+		dx = -1
+	if axes.y >= 0.55:
+		dy = -1
+	elif axes.y <= -0.55:
+		dy = 1
+
+	var cur_dir := Vector2i(dx, dy)
+	var step_dx := 0
+	var step_dy := 0
+	if cur_dir == Vector2i.ZERO:
+		_rc_nav_dir = Vector2i.ZERO
+		_rc_nav_hold_t = 0.0
+		_rc_nav_repeated = false
+	elif cur_dir != _rc_nav_dir:
+		_rc_nav_dir = cur_dir
+		_rc_nav_hold_t = 0.0
+		_rc_nav_repeated = false
+		step_dx = cur_dir.x
+		step_dy = cur_dir.y
+	else:
+		_rc_nav_hold_t += dt
+		var wait_s := 0.16 if _rc_nav_repeated else 0.28
+		if _rc_nav_hold_t >= wait_s:
+			_rc_nav_hold_t = 0.0
+			_rc_nav_repeated = true
+			step_dx = cur_dir.x
+			step_dy = cur_dir.y
+
+	var dl := 1 if dials.x >= 0.70 else (-1 if dials.x <= -0.70 else 0)
+	if dl != 0 and dl != _rc_dial_l_prev and step_dx == 0:
+		step_dx = dl
+	_rc_dial_l_prev = dl
+
+	if _lobby_panel.visible:
+		if step_dy != 0:
+			_rc_lobby_row = posmod(_rc_lobby_row + step_dy, 6)
+			_last_render_key = ""
+		if step_dx != 0:
+			_apply_lobby_rc_delta(step_dx)
+	elif _results_panel.visible:
+		if step_dx != 0:
+			_rc_res_action = posmod(_rc_res_action + step_dx, 4)
+			_last_render_key = ""
+
+	var dr := 1 if dials.y >= 0.70 else (-1 if dials.y <= -0.70 else 0)
+	if dr != 0 and dr != _rc_dial_r_prev:
+		_rc_dial_r_prev = dr
+		if dr > 0:
+			confirm_rc2_current()
+		else:
+			cancel_rc2_current()
+		return
+	_rc_dial_r_prev = dr
 
 func _medal_color(medal: String) -> Color:
 	match medal:
@@ -908,9 +1095,10 @@ func update_state(snap: Dictionary) -> void:
 	var g_mode := int(g.get("gust_mode", 3))
 	var wid := str(g.get("selected_world_id", snap.get("world_id", "LEGACY")))
 	_selected_world_id = wid
+	var src_str := str(snap.get("source", "RC2"))
 
-	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d|%s" % [
-		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode, wid
+	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d|%s|%d|%d|%d|%s" % [
+		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode, wid, _rc_lobby_row, _rc_lobby_action, _rc_res_action, src_str
 	]
 	if key == _last_render_key:
 		return
@@ -974,8 +1162,25 @@ func update_state(snap: Dictionary) -> void:
 			_style_btn(gb, Color("123244") if active_g else BG_CARD, g_col if active_g else Color("324b5c"), g_col if active_g else MUTED, 10, 2 if active_g else 1)
 
 		_btn_play.text = "▶  JOGAR COM %s" % str(av["name"])
-		_style_btn(_btn_play, Color("0f3a30"), av_accent, Color.WHITE, 16, 2)
+		_style_btn(_btn_play, Color("0f3a30"), CYAN if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 0) else av_accent, Color.WHITE, 16, 3 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 0) else 2)
 		_btn_continue.visible = started_flag and not finished_flag
+		_style_btn(_btn_train, Color("112e3d"), AMBER if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 1) else CYAN, CYAN, 11, 2 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 1) else 1)
+		_style_btn(_btn_exit, Color("36181f"), AMBER if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 3) else RED, RED, 11, 2 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 3) else 1)
+
+		for r_idx in _lobby_row_lbls.keys():
+			var rl: Label = _lobby_row_lbls[r_idx]
+			rl.add_theme_color_override("font_color", AMBER if (src_str == "RC2" and int(r_idx) == _rc_lobby_row) else MUTED)
+		if src_str == "RC2":
+			var row_names := ["MUNDO", "AVATAR", "TEMPO", "VENTO", "RAJADAS", "AÇÃO"]
+			var act_names := ["INICIAR JOGO", "TREINAR AQUI", "VER HALL", "SAIR GAME"]
+			var sel_lbl: String = row_names[clampi(_rc_lobby_row, 0, row_names.size() - 1)]
+			if _rc_lobby_row == 5:
+				sel_lbl = "AÇÃO: " + act_names[_rc_lobby_action]
+			_lobby_tip_lbl.text = "RC 2 [%s] • Stick ↑↓ item · ←→ muda · Foto / Dial R → vai" % sel_lbl
+			_lobby_tip_lbl.add_theme_color_override("font_color", CYAN)
+		else:
+			_lobby_tip_lbl.text = "Escolha um Mundo para treinar ou jogar!"
+			_lobby_tip_lbl.add_theme_color_override("font_color", MUTED)
 
 		_populate_hall_list(_lobby_hall_list, entries, highlight_id, 6, true)
 		var prof: Dictionary = g.get("profile", {})
@@ -1027,4 +1232,9 @@ func update_state(snap: Dictionary) -> void:
 		_add_breakdown_row("PONTUAÇÃO TOTAL", "%d PTS" % sc, GOLD, 16)
 
 		_populate_hall_list(_res_hall_list, entries, highlight_id, 6, true)
-		_style_btn(_btn_retry, Color("0f3a30"), av_accent, Color.WHITE, 14, 2)
+		_style_btn(_btn_retry, Color("0f3a30"), AMBER if (src_str == "RC2" and _rc_res_action == 0) else av_accent, Color.WHITE, 14, 3 if (src_str == "RC2" and _rc_res_action == 0) else 2)
+		_style_btn(_btn_res_swap, Color("162736"), AMBER if (src_str == "RC2" and _rc_res_action == 1) else CYAN, CYAN, 12, 2 if (src_str == "RC2" and _rc_res_action == 1) else 1)
+		_style_btn(_btn_res_hall, Color("1f2937"), AMBER if (src_str == "RC2" and _rc_res_action == 2) else GOLD, GOLD, 12, 2 if (src_str == "RC2" and _rc_res_action == 2) else 1)
+		_style_btn(_btn_res_exit, Color("36181f"), AMBER if (src_str == "RC2" and _rc_res_action == 3) else RED, RED, 11, 2 if (src_str == "RC2" and _rc_res_action == 3) else 1)
+		var res_names := ["JOGAR NOVAMENTE", "LOBBY / TROCAR", "HALL COMPLETO", "SAIR GAME"]
+		_res_rc_lbl.text = "RC 2 [%s] • Stick ←→ · Foto / Dial R → confirma · Dial R ← lobby" % res_names[_rc_res_action] if src_str == "RC2" else ""

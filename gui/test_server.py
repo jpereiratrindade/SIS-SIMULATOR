@@ -222,6 +222,14 @@ class RC2FullFeaturesTests(unittest.TestCase):
         self.assertEqual(prog, 0.0)
         self.assertFalse(trig)
 
+        # Circular-gimbal corner (~0.68 on 45-deg diagonals) must trigger default CSCDetector
+        csc_circ = rc2_features.CSCDetector()
+        circ_in = {"roll": -0.68, "pitch": -0.68, "throttle": -0.68, "yaw": 0.68}
+        csc_circ.update(circ_in, now=20.0)
+        prog_c, trig_c = csc_circ.update(circ_in, now=20.68)
+        self.assertEqual(prog_c, 1.0)
+        self.assertTrue(trig_c)
+
     def test_passive_packet_inspector_and_custom_button_map(self):
         engine = rc2_compat.load_engine()
         with tempfile.TemporaryDirectory() as tmp:
@@ -231,6 +239,7 @@ class RC2FullFeaturesTests(unittest.TestCase):
                     "version": 1,
                     "rules": [
                         {"control": "c1", "cmd": "06/05", "offset": 2, "mask": 16, "mode": "bitmask"},
+                        {"control": "shutter", "cmd": "06/05", "offset": 2, "mask": 32, "mode": "bitmask"},
                         {
                             "control": "flight_mode",
                             "cmd": "06/05",
@@ -255,14 +264,17 @@ class RC2FullFeaturesTests(unittest.TestCase):
             self.assertTrue(info["button_map_loaded"])
 
             pkt_btn = engine.duml.Packet(
-                engine.duml.build(0x06, 0x0A, 0x0100, 0x00, 0x06, 0x05, b"\x00\x02\x10")
+                engine.duml.build(0x06, 0x0A, 0x0100, 0x00, 0x06, 0x05, b"\x00\x02\x30")
             )
             decoded = ctrl.observe_duml_packet(pkt_btn)
             self.assertEqual(decoded["flight_mode"], "SPORT")
             self.assertTrue(decoded["c1"])
+            self.assertTrue(decoded["shutter"])
             snap = ctrl.snapshot()
             self.assertEqual(snap["flight_mode"], "SPORT")
             self.assertEqual(snap["c1_seq"], 1)
+            self.assertEqual(snap["shutter_seq"], 1)
+            self.assertEqual(snap["photo_count"], 1)
             self.assertEqual(snap["gimbal_preset"], "nadir")
 
     def test_http_post_control_and_calibration_endpoints(self):
@@ -356,7 +368,7 @@ class RC2FullFeaturesTests(unittest.TestCase):
                     "dial_r_pos": "take_photo",
                 },
             )
-            self.assertEqual(features.dial_trigger_mode, "off")
+            self.assertEqual(features.dial_trigger_mode, "flick")
             state = bridge.BridgeState(
                 engine=engine,
                 cal=cal,
@@ -447,37 +459,63 @@ class RC2FullFeaturesTests(unittest.TestCase):
         ctrl = rc2_features.RC2FeatureController()
         neutral_axes = {"roll": 0.0, "pitch": 0.0, "throttle": -1.0, "yaw": 0.0}
 
-        # 1) Default "off" mode keeps dials purely for gimbal/zoom (ignores dial extremes)
-        self.assertEqual(ctrl.dial_trigger_mode, "off")
-        ctrl.observe_sample(neutral_axes, [False, False, False, True], now=5.0)
-        ctrl.observe_sample(neutral_axes, [False, False, False, False], now=5.1)
-        self.assertEqual(ctrl.photo_count, 0)
-
-        # 2) Flick mode: quick flick (< 0.45s) on BTN 3 (Dial R+) shoots photo on release
-        ctrl.apply_control({"dial_trigger_mode": "flick"})
+        # 1) Default "flick" mode enables Home/Pause/Foto/REC immediately with RC 2 dials
+        self.assertEqual(ctrl.dial_trigger_mode, "flick")
         ctrl.observe_sample(neutral_axes, [False, False, False, True], now=10.0)
         self.assertEqual(ctrl.photo_count, 0)
         ctrl.observe_sample(neutral_axes, [False, False, False, False], now=10.22)
         self.assertEqual(ctrl.photo_count, 1)
         self.assertEqual(ctrl.photo_seq, 1)
 
-        # 3) Long hold (>= 0.45s) while zooming must NOT trigger accidental photo
+        # 2) Long hold (>= 0.45s) while zooming must NOT trigger accidental photo
         ctrl.observe_sample(neutral_axes, [False, False, False, True], now=20.0)
         ctrl.observe_sample(neutral_axes, [False, False, False, False], now=20.60)
         self.assertEqual(ctrl.photo_count, 1)
 
-        # 4) Immediate mode fires right on press
+        # 3) Immediate mode fires right on press
         ctrl.apply_control({"dial_trigger_mode": "immediate"})
         ctrl.observe_sample(neutral_axes, [False, False, False, True], now=30.0)
         self.assertEqual(ctrl.photo_count, 2)
         ctrl.observe_sample(neutral_axes, [False, False, False, False], now=30.1)
         self.assertEqual(ctrl.photo_count, 2)
 
-        # 5) Off mode ignores dial extremes completely again
+        # 4) Off mode keeps dials purely for gimbal/zoom (ignores dial extremes)
         ctrl.apply_control({"dial_trigger_mode": "off"})
         ctrl.observe_sample(neutral_axes, [False, False, False, True], now=40.0)
         ctrl.observe_sample(neutral_axes, [False, False, False, False], now=40.1)
         self.assertEqual(ctrl.photo_count, 2)
+
+    def test_dual_dial_quick_menu_chord(self):
+        ctrl = rc2_features.RC2FeatureController()
+        neutral_axes = {"roll": 0.0, "pitch": 0.0, "throttle": -1.0, "yaw": 0.0}
+        both_ext = [True, False, False, True]
+
+        # Holding both dials starts progress without triggering single-dial RTH/Photo
+        ctrl.observe_sample(neutral_axes, both_ext, now=50.0)
+        self.assertEqual(ctrl.quick_menu_seq, 0)
+        ctrl.observe_sample(neutral_axes, both_ext, now=50.25)
+        self.assertGreater(ctrl.quick_menu_progress, 0.4)
+        self.assertEqual(ctrl.quick_menu_seq, 0)
+
+        # Holding >= 0.45s triggers Quick Menu once and stays latched
+        ctrl.observe_sample(neutral_axes, both_ext, now=50.50)
+        self.assertEqual(ctrl.quick_menu_seq, 1)
+        ctrl.observe_sample(neutral_axes, both_ext, now=50.80)
+        self.assertEqual(ctrl.quick_menu_seq, 1)
+
+        # Releasing resets progress cleanly and must NOT trigger RTH or Photo
+        ctrl.observe_sample(neutral_axes, [True, False, False, False], now=50.90)
+        ctrl.observe_sample(neutral_axes, [False, False, False, False], now=51.00)
+        self.assertEqual(ctrl.quick_menu_seq, 1)
+        self.assertEqual(ctrl.quick_menu_progress, 0.0)
+        self.assertEqual(ctrl.rth_seq, 0)
+        self.assertEqual(ctrl.photo_count, 0)
+
+        # Dual-dial chord works even when dial_trigger_mode is "off"
+        ctrl.apply_control({"dial_trigger_mode": "off"})
+        ctrl.observe_sample(neutral_axes, both_ext, now=60.0)
+        ctrl.observe_sample(neutral_axes, both_ext, now=60.50)
+        self.assertEqual(ctrl.quick_menu_seq, 2)
 
 
 if __name__ == "__main__":

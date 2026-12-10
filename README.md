@@ -102,12 +102,15 @@ Opções principais do `run.py`:
 O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a bridge, o Monitor Web (`http://127.0.0.1:8795`) e o Flight Lab (Godot 3D):
 
 - **Sticks e Modos de Controle (`Modo 1`, `Modo 2`, `Modo 3`)**: troca ao vivo pelo Monitor Web ou via `--stick-mode`.
-- **CSC (Combination Stick Command)**: segurar ambos os sticks em diagonal para baixo-dentro ou baixo-fora por `0,8 s` arma/desarma os motores (apenas em solo).
+- **Armar, Decolar e Desarmar 100% pelo RC 2 (sem Espaço)**:
+  - **Stick Esquerdo ↑ por `0,45 s`** em solo (após sticks centrados): arma os motores e inicia a decolagem automaticamente.
+  - **CSC (Combination Stick Command)**: segurar ambos os sticks em diagonal para baixo-dentro ou baixo-fora por `0,65 s` (calibrado para o gimbal circular do RC 2, com limiar `0,58`) arma/desarma os motores em solo.
+  - **Stick Esquerdo ↓ por `1,1 s`** em solo: desarma os motores (também disponível no tile `ARMAR / DESARM.` do Menu Rápido).
 - **Dials físicos (dedicados a Gimbal e Zoom)**:
   - **Dial Esquerdo (`ABS_RY`)**: dedicado exclusivamente à inclinação do gimbal (`-90°` nadir até `+30°`, refletido na câmera FPV e no modelo 3D).
   - **Dial Direito (`ABS_RZ`)**: dedicado exclusivamente ao zoom da câmera (`1.0x` a `4.0x`).
-  - **Atalhos nos extremos dos Dials (`Desligado` por padrão)**: no DJI RC 2 (`RC331`), os botões físicos dedicados (Obturador, REC, RTH, C1/C2, C/N/S) não são transmitidos pelo firmware USB padrão (`06/01` entrega apenas os 4 sticks e os 2 dials). Por padrão, **Foto (`K`)**, **Filmagem (`V`)**, **Home/RTH (`H`)** e **Pause (`P`)** são acionados pelos botões clicáveis na tela do Flight Lab, pelo teclado ou pelo Monitor Web (onde também é possível habilitar atalhos opcionais nos dials em `Toque Rápido (Flick)` ou `Imediato (±80%)`).
-- **Controles na tela do Flight Lab e no Monitor Web**: botões clicáveis para **Foto**, **Filmagem (REC)**, **Modo Foto / Intervalo (`2s`/`5s`)**, **Home (RTH)**, **Set Home**, **Pause**, **Modo `C/N/S`**, **Mundo (`LEGACY` / `ARENA` / `PAMPA` / `FARM`)**, **Cenários**, **Vento**, **GNSS/ATTI** e **APAS**.
+  - **Atalhos nos Dials e Menu Rápido OSD 100% sem mouse (`Flick` ativo por padrão)**: no DJI RC 2 (`RC331`), o pacote USB `06/01` entrega os 4 sticks e os 2 dials. Por padrão agora o modo **`Toque Rápido (Flick < 0,45s)`** já vem ativo nos Dials sem atrapalhar gimbal/zoom contínuos (`Dial L ←` Home/RTH · `Dial L →` Flight Pause · `Dial R ←` REC · `Dial R →` Foto). Além disso, **segurar os 2 Dials juntos nos extremos por `0,45 s`** abre o **Menu Rápido RC 2** (`F9` no teclado) com as 16 funções do simulador navegáveis direto pelo Stick Direito / Dials (entrando automaticamente em *hover/pause* em voo), e tanto o **Menu Rápido** quanto o **Lobby / Resultados / Hall do Modo Game** aceitam confirmação por **Foto / Shutter** (se mapeado via `--probe`) ou **`Dial R →`** sem encostar no mouse ou teclado.
+- **Controles na tela do Flight Lab e no Monitor Web**: botões clicáveis para **Foto**, **Filmagem (REC)**, **Modo Foto / Intervalo (`2s`/`5s`)**, **Home (RTH)**, **Set Home**, **Pause**, **Modo `C/N/S`**, **Mundo (`LEGACY` / `ARENA` / `PAMPA` / `FARM`)**, **Ambiente**, **Cenários**, **Vento**, **GNSS/ATTI** e **APAS**.
 - **Seleção de Mundos (Treinamento e Modo Game)**:
   - **4 mundos integrados**: `LEGACY` (Campo experimental padrão), `ARENA` (Arena SISTER — circuito 3D), `PAMPA` (Bioma Pampa — monitoramento de rebanho bovino, açude e capões com repulsão ativa de copa) e `FARM` (Campo Experimental Agrícola — talhões, pivô, torre e linhas de inspeção).
   - Troque o mundo ao vivo pelo botão `MUNDO:` na tela de Voo Livre/Treinamento, pela tecla `F7`, pelo seletor de mundo do Lobby do Modo Game (`🎓 TREINAR NESTE MUNDO` ou `▶ INICIAR JOGO`), por `--world=<ID>` no `sis-simulator` ou pelo Portal Academy (`:8796`).
@@ -121,7 +124,7 @@ O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a brid
   - `C`: câmera (`EXTERNA / FPV / VLOS / ORBITAL`) · `G`: gimbal `0° / -90°` · `[` / `]`: inclinar gimbal · `-` / `=`: zoom
   - `F`: travar foco AF · `K`: tirar foto · `V`: iniciar/parar filmagem · `I`: alternar intervalo de foto (`Única / 2s / 5s`)
   - `N`: próximo cenário de desafio · `F7`: alternar mundo (`LEGACY / ARENA / PAMPA / FARM`) · `B`: vento (`0 / 4 / 8 / 12 m/s`) · `T`: alternar GNSS/ATTI · `O`: alternar APAS · `X`: simular perda de sinal O4
-  - `F2` / `F3`: acionar `C1` / `C2` · `F4`: Modo Game / Escolher Avatar · `F5`: Hall de Pontuação · `F6`: alternar saída de áudio (`HDMI` / sistema) · `F8`: Ambiente de operação · `L`: som mudo · `F1`: diagnóstico HUD · `R`: reiniciar
+  - `F2` / `F3`: acionar `C1` / `C2` · `F4`: Modo Game / Escolher Avatar · `F5`: Hall de Pontuação · `F6`: alternar saída de áudio (`HDMI` / sistema) · `F8`: Ambiente de operação · `F9`: Menu Rápido RC 2 · `L`: som mudo · `F1`: diagnóstico HUD · `R`: reiniciar
 - **Desafios operacionais do dia a dia**:
   - 6 cenários práticos: `Livre`, `Inspeção & Foto` (Torre 14 m e postes/cabos aéreos), `Vento Forte + RTH` (12 m/s + rajadas), `Falha GNSS (ATTI)` (sem freio automático + deriva), `Bateria Crítica` (Smart RTH regressivo e pouso automático <= 10%) e `VLOS Nose-In` (comandos espelhados + radar Home).
   - Obstáculos com colisão real, sensores de proximidade/freio **APAS** (desligados no modo `SPORT`) e alerta de obstáculo mais alto que a altitude de RTH.

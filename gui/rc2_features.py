@@ -36,6 +36,7 @@ DEFAULT_C1_ACTION = "gimbal_recenter_90"
 DEFAULT_C2_ACTION = "cycle_camera"
 DIAL_TRIGGER_MODES = ("flick", "immediate", "off")
 DIAL_FLICK_MAX_S = 0.45
+DUAL_DIAL_HOLD_S = 0.45
 DEFAULT_DIAL_BINDINGS = {
     "dial_l_neg": "toggle_rth",
     "dial_l_pos": "flight_pause",
@@ -90,7 +91,7 @@ def remap_axes(axes_by_channel, stick_mode="mode2"):
 class CSCDetector:
     """Detects DJI Combination Stick Command (both sticks down-in or down-out) held for hold_s."""
 
-    def __init__(self, hold_s=0.8, threshold=0.78):
+    def __init__(self, hold_s=0.65, threshold=0.58):
         self.hold_s = float(hold_s)
         self.threshold = float(threshold)
         self._started_at = None
@@ -279,6 +280,7 @@ class RC2FeatureController:
         self.focus_locked = False
         self.photo_count = 0
         self.photo_seq = 0
+        self.shutter_seq = 0
         self.c1_action = DEFAULT_C1_ACTION
         self.c2_action = DEFAULT_C2_ACTION
         self.c1_seq = 0
@@ -312,10 +314,15 @@ class RC2FeatureController:
         self.signal_loss_seq = 0
         self.battery_override_pct = None
         self.battery_seq = 0
-        self.dial_trigger_mode = "off"
+        self.dial_trigger_mode = "flick"
         self.dial_bindings = dict(DEFAULT_DIAL_BINDINGS)
         self._prev_dial_buttons = [False, False, False, False]
         self._dial_pressed_at = [None, None, None, None]
+        self.quick_menu_seq = 0
+        self.quick_menu_progress = 0.0
+        self._dual_dial_started_at = None
+        self._dual_dial_latched = False
+        self._suppress_single_until_neutral = False
 
         self.physical_buttons = {
             "flight_mode": None,
@@ -634,7 +641,7 @@ class RC2FeatureController:
         return self.snapshot(now=ts)
 
     def observe_sample(self, axes, buttons_pressed, now=None):
-        """Update CSC detection and dial-extreme button bindings for each RC 2 sample."""
+        """Update CSC detection, dual-dial Quick Menu chord, and single-dial bindings."""
         ts = time.monotonic() if now is None else float(now)
         progress, triggered = self.csc.update(axes, now=ts)
         self.csc_progress = round(progress, 3)
@@ -642,18 +649,47 @@ class RC2FeatureController:
         if triggered:
             self.csc_seq += 1
 
-        pressed = list(buttons_pressed or [])[:4]
+        pressed = [bool(p) for p in list(buttons_pressed or [])[:4]]
         while len(pressed) < 4:
             pressed.append(False)
 
+        left_ext = pressed[0] or pressed[1]
+        right_ext = pressed[2] or pressed[3]
+        any_ext = left_ext or right_ext
+        both_ext = left_ext and right_ext
+
+        if both_ext:
+            self._suppress_single_until_neutral = True
+            self._dial_pressed_at = [None, None, None, None]
+            if not self._dual_dial_latched:
+                if self._dual_dial_started_at is None:
+                    self._dual_dial_started_at = ts
+                    self.quick_menu_progress = 0.0
+                else:
+                    elapsed = max(0.0, ts - self._dual_dial_started_at)
+                    self.quick_menu_progress = round(
+                        min(1.0, elapsed / DUAL_DIAL_HOLD_S) if DUAL_DIAL_HOLD_S > 0 else 1.0,
+                        3,
+                    )
+                    if elapsed >= DUAL_DIAL_HOLD_S:
+                        self._dual_dial_latched = True
+                        self.quick_menu_progress = 1.0
+                        self.quick_menu_seq += 1
+        else:
+            self._dual_dial_started_at = None
+            self.quick_menu_progress = 0.0
+            self._dual_dial_latched = False
+            if not any_ext:
+                self._suppress_single_until_neutral = False
+
         mode = self.dial_trigger_mode
-        if mode == "off":
-            self._prev_dial_buttons = [bool(p) for p in pressed]
+        if mode == "off" or self._suppress_single_until_neutral:
+            self._prev_dial_buttons = list(pressed)
             self._dial_pressed_at = [None, None, None, None]
             return
 
         for idx, key in enumerate(DIAL_BINDING_KEYS):
-            cur = bool(pressed[idx])
+            cur = pressed[idx]
             prev = self._prev_dial_buttons[idx]
             act = self.dial_bindings.get(key, "none")
             if mode == "immediate":
@@ -688,6 +724,7 @@ class RC2FeatureController:
                 elif ctrl == "record":
                     self._trigger_action("toggle_record", now=ts)
                 elif ctrl == "shutter":
+                    self.shutter_seq += 1
                     self._trigger_action("take_photo", now=ts)
                 elif ctrl == "focus":
                     self.focus_locked = True
@@ -708,6 +745,10 @@ class RC2FeatureController:
         self.focus_locked = False
         self._prev_dial_buttons = [False, False, False, False]
         self._dial_pressed_at = [None, None, None, None]
+        self.quick_menu_progress = 0.0
+        self._dual_dial_started_at = None
+        self._dual_dial_latched = False
+        self._suppress_single_until_neutral = False
 
     def snapshot(self, now=None):
         ts = time.monotonic() if now is None else float(now)
@@ -728,6 +769,7 @@ class RC2FeatureController:
             "focus_locked": self.focus_locked,
             "photo_count": self.photo_count,
             "photo_seq": self.photo_seq,
+            "shutter_seq": self.shutter_seq,
             "c1_action": self.c1_action,
             "c2_action": self.c2_action,
             "c1_seq": self.c1_seq,
@@ -763,6 +805,8 @@ class RC2FeatureController:
             "battery_seq": self.battery_seq,
             "dial_trigger_mode": self.dial_trigger_mode,
             "dial_bindings": dict(self.dial_bindings),
+            "quick_menu_seq": self.quick_menu_seq,
+            "quick_menu_progress": self.quick_menu_progress,
             "physical_buttons": dict(self.physical_buttons),
         }
 

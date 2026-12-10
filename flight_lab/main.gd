@@ -15,6 +15,7 @@ const OnboardCamera = preload("res://onboard_camera.gd")
 const MissionRuntime = preload("res://mission_runtime.gd")
 const OperationEnv = preload("res://operation_env.gd")
 const EnvUI = preload("res://env_ui.gd")
+const RC2QuickMenu = preload("res://rc2_quick_menu.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -47,6 +48,7 @@ var onboard_cam: OnboardCamera = OnboardCamera.new()
 var mission_rt: MissionRuntime = MissionRuntime.new()
 var op_env: OperationEnv = OperationEnv.new()
 var env_ui: EnvUI = EnvUI.new()
+var rc2_menu: RC2QuickMenu = RC2QuickMenu.new()
 var _sun: DirectionalLight3D
 
 var last_view := -1
@@ -82,10 +84,19 @@ var status_toast_timer := 0.0
 var c1_action := "gimbal_recenter_90"
 var c2_action := "cycle_camera"
 var stick_mode := "mode2"
-var dial_trigger_mode := "off"
+var dial_trigger_mode := "flick"
 var _dial_l_extreme_t := 0.0
 var _dial_r_extreme_t := 0.0
 var csc_progress := 0.0
+var quick_menu_progress := 0.0
+var _rc2_dial_cooldown := 0.0
+var _menu_auto_paused := false
+var _was_modal_open := false
+var _rc2_neutral_seen := false
+var _rc2_takeoff_hold_t := 0.0
+var _rc2_disarm_hold_t := 0.0
+var rc2_arm_progress := 0.0
+var rc2_arm_hint := ""
 var _seen_seqs: Dictionary = {}
 var _seqs_initialized := false
 
@@ -602,6 +613,9 @@ func _smoke_test() -> void:
 	if not _test_parallel_exp01_a():
 		get_tree().quit(36)
 		return
+	if not _test_rc2_handsfree():
+		get_tree().quit(37)
+		return
 	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
 	for i in range(4):
@@ -625,7 +639,136 @@ func _smoke_test() -> void:
 	print("FLIGHT_SESSION_EXP00_A_READY")
 	print("FLIGHT_GAME_EXP01_A_READY")
 	print("FLIGHT_PARALLEL_EXP01_A_READY")
+	print("FLIGHT_RC2_HANDSFREE_READY")
 	get_tree().quit(0)
+
+func _test_rc2_handsfree() -> bool:
+	var smoke_hof2 := "user://smoke_rc2_hof.json"
+	var smoke_prof2 := "user://smoke_rc2_prof.json"
+	game.hall.configure_paths(smoke_hof2, smoke_prof2)
+	game.hall.load_all()
+
+	_focus_override = 0
+	source = "RC2"
+	rc.bridge_online = true
+	rc.valid = true
+	rc.last_fresh = Time.get_ticks_msec()
+	rc.axes = Vector4.ZERO
+	rc.dials = Vector2.ZERO
+
+	# 1) Opening Quick Menu while airborne auto-engages Flight Pause safely
+	armed = true
+	airborne = true
+	drone.position = Vector3(0.0, floor_y + 7.0, -5.0)
+	flight_pause = false
+	_toggle_rc2_menu()
+	if not rc2_menu.is_open() or not flight_pause:
+		push_error("FLIGHT_RC2_QM_OPEN_FAILED")
+		return false
+
+	# Navigate to index 7 ("cycle_mode") while unfocused
+	rc.dials = Vector2(0.0, 0.0)
+	_physics_process(0.05) # clears _wait_dials_neutral
+	var prev_mode := mode
+	rc2_menu.selected_idx = 7 # cycle_mode
+	rc.dials = Vector2(0.0, 0.85) # Dial R+ confirms
+	_physics_process(0.05)
+	if mode == prev_mode:
+		push_error("FLIGHT_RC2_QM_ACTION_FAILED")
+		return false
+	rc.dials = Vector2(0.0, -0.85) # Dial R- closes Quick Menu
+	_physics_process(0.05)
+	if rc2_menu.is_open() or flight_pause:
+		push_error("FLIGHT_RC2_QM_CLOSE_FAILED")
+		return false
+
+	# 2) Stick-Up takeoff arm (0.45s after neutral) & Stick-Down ground disarm (1.1s) completely without Spacebar
+	armed = false
+	airborne = false
+	drone.position = spawn
+	_reset_rc2_arm_state()
+	rc.dials = Vector2.ZERO
+	_rc2_dial_cooldown = 0.0
+	rc.axes = Vector4(0.0, 0.0, 0.85, 0.0)
+	for _j in range(10):
+		_physics_process(0.06)
+	if armed:
+		push_error("FLIGHT_RC2_PRE_NEUTRAL_ARM_FAILED")
+		return false
+	rc.axes = Vector4.ZERO
+	_physics_process(0.05) # sees neutral
+	rc.axes = Vector4(0.0, 0.0, 0.85, 0.0)
+	for _k in range(9):
+		_physics_process(0.06)
+	if not armed:
+		push_error("FLIGHT_RC2_STICK_UP_ARM_FAILED")
+		return false
+	airborne = false
+	drone.position = spawn
+	velocity = Vector3.ZERO
+	rc.axes = Vector4(0.0, 0.0, -0.85, 0.0)
+	for _d in range(20):
+		_physics_process(0.06)
+	if armed:
+		push_error("FLIGHT_RC2_STICK_DOWN_DISARM_FAILED")
+		return false
+
+	# 3) Navigate Game Lobby with RC 2 completely unfocused & confirm via physical shutter_seq / csc_seq
+	armed = false
+	airborne = false
+	drone.position = spawn
+	_reset_rc2_arm_state()
+	_seqs_initialized = false
+	rc.rc2 = {"shutter_seq": 0, "csc_seq": 0}
+	game.set_world_choice("LEGACY")
+	_enter_game_mode(false)
+	_physics_process(0.05) # update_state sets _lobby_panel.visible & initializes _seen_seqs
+	rc.axes = Vector4.ZERO
+	rc.dials = Vector2.ZERO
+	_physics_process(0.05) # init modal & wait neutral
+	rc.axes = Vector4(0.8, 0.0, 0.0, 0.0) # Right stick right -> cycle world LEGACY -> ARENA
+	_physics_process(0.05)
+	if current_world_id != "ARENA":
+		push_error("FLIGHT_RC2_LOBBY_WORLD_FAILED")
+		return false
+	rc.axes = Vector4.ZERO
+	rc.rc2["shutter_seq"] = int(_seen_seqs.get("shutter_seq", 0)) + 1
+	_physics_process(0.05) # Foto / shutter button confirms Start Game
+	if game.phase != "PLAYING" or game.experience_id != "ARENA-GAME-001":
+		push_error("FLIGHT_RC2_LOBBY_PLAY_FAILED")
+		return false
+
+	# Also verify CSC drone-start command confirms Lobby without mouse or focus
+	_enter_game_mode(false)
+	_physics_process(0.05)
+	rc.rc2["csc_seq"] = int(_seen_seqs.get("csc_seq", 0)) + 1
+	_physics_process(0.05)
+	if game.phase != "PLAYING":
+		push_error("FLIGHT_RC2_LOBBY_CSC_FAILED")
+		return false
+
+	rc.rc2 = {}
+	_seqs_initialized = false
+
+	game.set_active(false)
+	game_ui.close_all()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(smoke_hof2))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(smoke_prof2))
+	game.hall.configure_paths(GameHall.DEFAULT_HALL_PATH, GameHall.DEFAULT_PROFILE_PATH)
+	game.hall.load_all()
+	_focus_override = -1
+	_window_focused = true
+	_was_failsafe = false
+	_was_modal_open = false
+	_rc2_dial_cooldown = 0.0
+	_reset_rc2_arm_state()
+	rc.bridge_online = false
+	rc.valid = false
+	rc.last_fresh = -1
+	rc.axes = Vector4.ZERO
+	rc.dials = Vector2.ZERO
+	mode = 1
+	return true
 
 func _test_parallel_exp01_a() -> bool:
 	var smoke_env := "user://smoke_op_env.json"
@@ -801,7 +944,10 @@ func _build_hud() -> void:
 	layer.add_child(touch_ui)
 	layer.add_child(game_ui)
 	layer.add_child(env_ui)
+	layer.add_child(rc2_menu)
 	touch_ui.action_triggered.connect(_on_touch_action)
+	rc2_menu.action_triggered.connect(_on_rc2_menu_action)
+	rc2_menu.closed.connect(_on_rc2_menu_closed)
 	game_ui.play_requested.connect(_on_game_play_requested)
 	game_ui.resume_requested.connect(_on_game_resume_requested)
 	game_ui.avatar_selected.connect(_on_game_avatar_selected)
@@ -840,6 +986,7 @@ func _enter_game_mode(open_hall: bool = false) -> void:
 	flight_pause = false
 	rth_active = false
 	rth_phase = "IDLE"
+	_reset_rc2_arm_state()
 	velocity = Vector3.ZERO
 	mission_rt.set_inactive()
 	var target_w := game.selected_world_id if _startup_world_arg.is_empty() else _startup_world_arg
@@ -875,6 +1022,7 @@ func _start_game_run(limit_s: float = -1.0) -> void:
 	flight_pause = false
 	rth_active = false
 	rth_phase = "IDLE"
+	_reset_rc2_arm_state()
 	velocity = Vector3.ZERO
 	var target_w := game.selected_world_id
 	if not (target_w in WORLD_ORDER):
@@ -1228,6 +1376,13 @@ func _toggle_record(dry_run: bool = false) -> void:
 				"battery_pct": snappedf(ops.battery_pct, 0.1),
 			})
 
+func _reset_rc2_arm_state() -> void:
+	_rc2_neutral_seen = false
+	_rc2_takeoff_hold_t = 0.0
+	_rc2_disarm_hold_t = 0.0
+	rc2_arm_progress = 0.0
+	rc2_arm_hint = ""
+
 func _reset_drone() -> void:
 	if _session_running_sent and not _session_result_sent and not current_session_id.is_empty():
 		_emit_session_result("aborted")
@@ -1236,6 +1391,7 @@ func _reset_drone() -> void:
 	flight_pause = false
 	rth_active = false
 	rth_phase = "IDLE"
+	_reset_rc2_arm_state()
 	velocity = Vector3.ZERO
 	drone.position = spawn
 	home_pos = spawn
@@ -1326,10 +1482,45 @@ func _toggle_env_ui() -> void:
 	if env_ui.is_open():
 		env_ui.close()
 	else:
+		if rc2_menu.is_open():
+			rc2_menu.close()
 		if game_ui.is_modal_open():
 			game_ui.close_all()
 		env_ui.open()
 		sfx.play_event("ui_select")
+
+func _toggle_rc2_menu() -> void:
+	if rc2_menu.is_open():
+		rc2_menu.close()
+	else:
+		if env_ui.is_open():
+			env_ui.close()
+		if game_ui.is_modal_open():
+			return
+		_menu_auto_paused = false
+		if armed and airborne and not flight_pause:
+			flight_pause = true
+			_menu_auto_paused = true
+		rc2_menu.open()
+		sfx.play_event("ui_select")
+
+func _on_rc2_menu_closed() -> void:
+	_rc2_dial_cooldown = 0.45
+	if _menu_auto_paused and not rth_active and armed and airborne:
+		flight_pause = false
+	_menu_auto_paused = false
+	sfx.play_event("ui_select")
+
+func _on_rc2_menu_action(action_name: String) -> void:
+	if action_name == "flight_pause" or action_name == "toggle_rth" or action_name == "reset_drone":
+		_menu_auto_paused = false
+	if action_name == "reset_drone":
+		_reset_drone()
+	elif action_name == "toggle_arm":
+		_toggle_arm()
+	else:
+		_on_touch_action(action_name)
+	sfx.play_event("ui_select")
 
 func _apply_and_save_env(toast_msg: String) -> void:
 	var pres := op_env.apply_presentation(_sun, get_viewport())
@@ -1380,6 +1571,7 @@ func _on_env_source_selected(src_id: String) -> void:
 		flight_pause = false
 		rth_active = false
 		rth_phase = "IDLE"
+		_reset_rc2_arm_state()
 	_toast("CONTROLE: " + ("DJI RC 2" if source == "RC2" else "TECLADO"))
 	sfx.play_event("ui_select")
 
@@ -1411,13 +1603,14 @@ func _sync_bridge_rc2() -> void:
 	dial_trigger_mode = str(rc2.get("dial_trigger_mode", dial_trigger_mode))
 	focus_locked = bool(rc2.get("focus_locked", focus_locked))
 	csc_progress = float(rc2.get("csc_progress", 0.0))
+	quick_menu_progress = float(rc2.get("quick_menu_progress", 0.0))
 
 	var seq_keys := [
 		"flight_mode_seq", "flight_pause_seq", "rth_seq", "record_seq", "photo_seq",
 		"gimbal_preset_seq", "camera_seq", "hud_seq", "zoom_reset_seq", "arm_seq",
 		"reset_seq", "csc_seq", "set_home_seq", "camera_mode_seq", "photo_interval_seq",
 		"scenario_seq", "wind_seq", "gnss_seq", "apas_seq", "failsafe_seq",
-		"signal_loss_seq", "battery_seq",
+		"signal_loss_seq", "battery_seq", "quick_menu_seq", "shutter_seq",
 	]
 
 	if not _seqs_initialized:
@@ -1439,6 +1632,26 @@ func _sync_bridge_rc2() -> void:
 		return
 
 	if game_ui.is_modal_open():
+		var confirm_modal := false
+		for ckey in ["shutter_seq", "csc_seq", "arm_seq"]:
+			var cval := int(rc2.get(ckey, 0))
+			if cval != int(_seen_seqs.get(ckey, 0)):
+				_seen_seqs[ckey] = cval
+				confirm_modal = true
+		if confirm_modal:
+			game_ui.confirm_rc2_current()
+		for k in seq_keys:
+			_seen_seqs[k] = int(rc2.get(k, 0))
+		return
+
+	if int(rc2.get("quick_menu_seq", 0)) != int(_seen_seqs.get("quick_menu_seq", 0)):
+		_seen_seqs["quick_menu_seq"] = int(rc2.get("quick_menu_seq", 0))
+		_toggle_rc2_menu()
+
+	if rc2_menu.is_open() or _rc2_dial_cooldown > 0.0:
+		if rc2_menu.is_open() and int(rc2.get("shutter_seq", 0)) != int(_seen_seqs.get("shutter_seq", 0)):
+			_seen_seqs["shutter_seq"] = int(rc2.get("shutter_seq", 0))
+			rc2_menu.confirm_selected()
 		for k in seq_keys:
 			_seen_seqs[k] = int(rc2.get(k, 0))
 		return
@@ -1790,6 +2003,26 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.physical_keycode == KEY_F8:
 		_toggle_env_ui()
 		return
+	if event.physical_keycode == KEY_F9:
+		_toggle_rc2_menu()
+		return
+	if rc2_menu.is_open():
+		match event.physical_keycode:
+			KEY_ESCAPE:
+				rc2_menu.close()
+			KEY_LEFT, KEY_A:
+				rc2_menu.move_cursor(-1, 0)
+			KEY_RIGHT, KEY_D:
+				rc2_menu.move_cursor(1, 0)
+			KEY_UP, KEY_W:
+				rc2_menu.move_cursor(0, -1)
+			KEY_DOWN, KEY_S:
+				rc2_menu.move_cursor(0, 1)
+			KEY_ENTER, KEY_KP_ENTER:
+				rc2_menu.confirm_selected()
+			KEY_F1:
+				hud.details = not hud.details
+		return
 	if env_ui.is_open():
 		if event.physical_keycode == KEY_ESCAPE:
 			env_ui.close()
@@ -1815,6 +2048,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				flight_pause = false
 				rth_active = false
 				rth_phase = "IDLE"
+				_reset_rc2_arm_state()
 		KEY_SPACE:
 			if rth_active:
 				_cancel_rth("RTH CANCELADO")
@@ -1858,8 +2092,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _input_axes() -> Vector4:
 	if source == "RC2":
+		if rc2_menu.is_open() or game_ui.is_modal_open():
+			return Vector4.ZERO
 		return rc.axes if rc.fresh() else Vector4.ZERO
-	if not _is_window_focused() or game_ui.is_modal_open() or env_ui.is_open() or game_ui.is_text_editing():
+	if not _is_window_focused() or game_ui.is_modal_open() or env_ui.is_open() or rc2_menu.is_open() or game_ui.is_text_editing():
 		return Vector4.ZERO
 	return Vector4(
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
@@ -1911,7 +2147,12 @@ func _physics_process(dt: float) -> void:
 	_sync_bridge_rc2()
 	_sync_academy()
 
+	_rc2_dial_cooldown = maxf(0.0, _rc2_dial_cooldown - dt)
 	var modal_open := game_ui.is_modal_open()
+	if _was_modal_open and not modal_open:
+		_rc2_dial_cooldown = 0.45
+	_was_modal_open = modal_open
+	var quick_open := rc2_menu.is_open()
 	var win_focused := _is_window_focused()
 	var ctrl_state := op_env.evaluate_control_state(
 		source,
@@ -1921,8 +2162,13 @@ func _physics_process(dt: float) -> void:
 		win_focused,
 		modal_open,
 		env_ui.is_open(),
-		game_ui.is_text_editing()
+		game_ui.is_text_editing(),
+		quick_open
 	)
+	if modal_open and source == "RC2" and rc.fresh():
+		game_ui.handle_rc2_nav(dt, rc.axes, rc.dials, true)
+	elif quick_open and source == "RC2" and rc.fresh():
+		rc2_menu.handle_rc2_input(dt, rc.axes, rc.dials, true)
 
 	if status_toast_timer > 0.0:
 		status_toast_timer = maxf(0.0, status_toast_timer - dt)
@@ -1999,12 +2245,55 @@ func _physics_process(dt: float) -> void:
 				_was_failsafe = true
 			armed = false
 			flight_pause = false
+			_reset_rc2_arm_state()
 			if rth_active:
 				_cancel_rth("RTH INTERROMPIDO (FAILSAFE)")
 		else:
 			if _was_failsafe and source == "RC2" and rc.fresh():
-				_toast("RC 2 RECONECTADO — REARME VIA CSC OU ESPAÇO")
+				_toast("RC 2 RECONECTADO — STICK ↑ OU CSC P/ ARMAR")
 			_was_failsafe = false
+
+		if bool(ctrl_state.get("allow_rc2_control", false)) and not ops.battery_empty:
+			var ax := rc.axes
+			var others_centered := absf(ax.x) < 0.35 and absf(ax.y) < 0.35 and absf(ax.w) < 0.35
+			if absf(ax.x) < 0.25 and absf(ax.y) < 0.25 and absf(ax.z) < 0.25 and absf(ax.w) < 0.25:
+				_rc2_neutral_seen = true
+			if not armed and not airborne and _rc2_neutral_seen and ax.z >= 0.70 and others_centered:
+				_rc2_takeoff_hold_t += dt
+				_rc2_disarm_hold_t = 0.0
+				rc2_arm_progress = clampf(_rc2_takeoff_hold_t / 0.45, 0.0, 1.0)
+				rc2_arm_hint = "ARMANDO / DECOLANDO..."
+				if _rc2_takeoff_hold_t >= 0.45:
+					armed = true
+					flight_pause = false
+					_rc2_takeoff_hold_t = 0.0
+					rc2_arm_progress = 0.0
+					rc2_arm_hint = ""
+					sfx.play_event("arm")
+					_toast("MOTORES ARMADOS — DECOLANDO (RC 2)")
+			elif armed and not airborne and ax.z <= -0.78 and others_centered:
+				_rc2_disarm_hold_t += dt
+				_rc2_takeoff_hold_t = 0.0
+				rc2_arm_progress = clampf(_rc2_disarm_hold_t / 1.1, 0.0, 1.0)
+				rc2_arm_hint = "DESARMANDO MOTORES..."
+				if _rc2_disarm_hold_t >= 1.1:
+					armed = false
+					flight_pause = false
+					rth_active = false
+					rth_phase = "IDLE"
+					_reset_rc2_arm_state()
+					sfx.play_event("disarm")
+					_toast("MOTORES DESARMADOS (RC 2)")
+			else:
+				_rc2_takeoff_hold_t = 0.0
+				_rc2_disarm_hold_t = 0.0
+				rc2_arm_progress = 0.0
+				rc2_arm_hint = ""
+		else:
+			_rc2_takeoff_hold_t = 0.0
+			_rc2_disarm_hold_t = 0.0
+			rc2_arm_progress = 0.0
+			rc2_arm_hint = ""
 
 		var raw_sticks := _input_axes()
 		if ops.signal_pct <= 0.1:
@@ -2259,6 +2548,8 @@ func _physics_process(dt: float) -> void:
 		"window_focused": win_focused,
 		"parallel_active": bool(ctrl_state.get("parallel_active", false)),
 		"env_open": env_ui.is_open(),
+		"rc2_menu_open": rc2_menu.is_open(),
+		"quick_menu_progress": quick_menu_progress,
 		"frame_time_ms": _frame_time_ms,
 		"op_env": env_snap,
 		"packet": rc.last_packet,
@@ -2296,6 +2587,8 @@ func _physics_process(dt: float) -> void:
 		"c1_action": c1_action,
 		"c2_action": c2_action,
 		"csc_progress": csc_progress,
+		"rc2_arm_progress": rc2_arm_progress,
+		"rc2_arm_hint": rc2_arm_hint,
 		"battery_pct": ops.battery_pct,
 		"voltage": ops.voltage,
 		"rth_reserve_pct": ops.rth_reserve_pct,
@@ -2396,6 +2689,7 @@ func _physics_process(dt: float) -> void:
 	touch_ui.update_state(snap)
 	game_ui.update_state(snap)
 	env_ui.update_state(snap)
+	rc2_menu.update_state(snap)
 
 func _update_camera(dt: float) -> void:
 	var showcase := (game_ui.is_modal_open() and not airborne)
