@@ -13,6 +13,7 @@ const SEED_ENTRIES: Array[Dictionary] = [
 		"player_name": "FALCON-01",
 		"avatar_id": "falcon",
 		"avatar_name": "FALCON",
+		"world_id": "LEGACY",
 		"score": 1120,
 		"medal": "OURO",
 		"checkpoints": 5,
@@ -30,6 +31,7 @@ const SEED_ENTRIES: Array[Dictionary] = [
 		"player_name": "VALKYRIE",
 		"avatar_id": "valkyrie",
 		"avatar_name": "VALKYRIE",
+		"world_id": "LEGACY",
 		"score": 940,
 		"medal": "PRATA",
 		"checkpoints": 5,
@@ -47,6 +49,7 @@ const SEED_ENTRIES: Array[Dictionary] = [
 		"player_name": "NOVA-X",
 		"avatar_id": "nova",
 		"avatar_name": "NOVA",
+		"world_id": "LEGACY",
 		"score": 760,
 		"medal": "PRATA",
 		"checkpoints": 5,
@@ -64,6 +67,7 @@ const SEED_ENTRIES: Array[Dictionary] = [
 		"player_name": "VECTOR",
 		"avatar_id": "vector",
 		"avatar_name": "VECTOR",
+		"world_id": "LEGACY",
 		"score": 580,
 		"medal": "BRONZE",
 		"checkpoints": 4,
@@ -81,6 +85,7 @@ const SEED_ENTRIES: Array[Dictionary] = [
 		"player_name": "BLAZE",
 		"avatar_id": "blaze",
 		"avatar_name": "BLAZE",
+		"world_id": "LEGACY",
 		"score": 410,
 		"medal": "BRONZE",
 		"checkpoints": 3,
@@ -129,6 +134,7 @@ func _normalize_entry(raw: Dictionary) -> Dictionary:
 		av_id = "falcon"
 	var av := GameAvatars.get_by_id(av_id)
 	var fallback_name := str(av["name"])
+	var tot_cp := maxi(1, int(raw.get("total_cp", 5)))
 	return {
 		"id": str(raw.get("id", "")),
 		"player_name": sanitize_name(str(raw.get("player_name", fallback_name)), fallback_name),
@@ -137,8 +143,8 @@ func _normalize_entry(raw: Dictionary) -> Dictionary:
 		"world_id": str(raw.get("world_id", "LEGACY")),
 		"score": maxi(0, int(raw.get("score", 0))),
 		"medal": str(raw.get("medal", "CONCLUÍDO")),
-		"checkpoints": clampi(int(raw.get("checkpoints", 0)), 0, 5),
-		"total_cp": maxi(1, int(raw.get("total_cp", 5))),
+		"checkpoints": clampi(int(raw.get("checkpoints", 0)), 0, tot_cp),
+		"total_cp": tot_cp,
 		"photos": maxi(0, int(raw.get("photos", 0))),
 		"collisions": maxi(0, int(raw.get("collisions", 0))),
 		"elapsed_s": maxf(0.0, float(raw.get("elapsed_s", 0.0))),

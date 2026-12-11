@@ -46,6 +46,9 @@ var landing_bonus_pts: int = 0
 var time_bonus_pts: int = 0
 var collision_penalty_pts: int = 0
 var collisions_in_run: int = 0
+var last_run_kind: String = "checkpoints"
+var last_run_total_cp: int = 5
+var last_run_world_id: String = "LEGACY"
 
 var popups: Array[Dictionary] = []
 var last_record_result: Dictionary = {}
@@ -272,6 +275,10 @@ func record_external_mission(mission_snap: Dictionary, outcome_str: String, worl
 	next_cp = int(mission_snap.get("done_count", 0))
 	elapsed_s = float(mission_snap.get("elapsed_s", 0.0))
 	time_left_s = float(mission_snap.get("time_left_s", 0.0))
+	photos_awarded = photo_count_for_mission(mission_snap)
+	last_run_kind = "mission"
+	last_run_world_id = world_id_str
+	last_run_total_cp = maxi(1, int(mission_snap.get("total_count", 3)))
 	cp_pts = score
 	streak_bonus_pts = 0
 	photo_pts = 0
@@ -285,8 +292,8 @@ func record_external_mission(mission_snap: Dictionary, outcome_str: String, worl
 		"score": score,
 		"medal": medal,
 		"checkpoints": int(mission_snap.get("done_count", 0)),
-		"total_cp": maxi(1, int(mission_snap.get("total_count", 3))),
-		"photos": photo_count_for_mission(mission_snap),
+		"total_cp": last_run_total_cp,
+		"photos": photos_awarded,
 		"collisions": collisions_in_run,
 		"elapsed_s": snappedf(elapsed_s, 0.1),
 		"time_left_s": snappedf(time_left_s, 0.1),
@@ -295,6 +302,8 @@ func record_external_mission(mission_snap: Dictionary, outcome_str: String, worl
 	return last_record_result
 
 func photo_count_for_mission(mission_snap: Dictionary) -> int:
+	if mission_snap.has("photos_valid"):
+		return int(mission_snap.get("photos_valid", 0))
 	return int(mission_snap.get("done_count", 0))
 
 func configure_for_experience(exp_id: String, op_mode: String, limit_s: float) -> bool:
@@ -372,6 +381,9 @@ func reset_run(limit_s: float = -1.0) -> void:
 	time_bonus_pts = 0
 	collision_penalty_pts = 0
 	collisions_in_run = 0
+	last_run_kind = "checkpoints"
+	last_run_total_cp = maxi(1, checkpoints.size())
+	last_run_world_id = selected_world_id
 	_anim_t = 0.0
 	_last_countdown_sec = -1
 	_prev_pos = Vector3.ZERO
@@ -663,7 +675,9 @@ func get_snapshot(drone_pos: Vector3, home_pos: Vector3) -> Dictionary:
 		"time_left_s": time_left_s,
 		"elapsed_s": elapsed_s,
 		"next_cp": next_cp,
-		"total_cp": checkpoints.size(),
+		"total_cp": last_run_total_cp if (finished and last_run_kind == "mission") else checkpoints.size(),
+		"last_run_kind": last_run_kind,
+		"last_run_world_id": last_run_world_id,
 		"medal": medal,
 		"outcome": outcome,
 		"next_cp_dist": dist,

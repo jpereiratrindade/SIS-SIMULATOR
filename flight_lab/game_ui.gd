@@ -16,6 +16,10 @@ signal hall_reset_requested()
 signal menu_toggled()
 signal hall_toggled()
 signal exit_game_requested()
+signal music_toggled()
+signal sound_toggled()
+signal nav_moved()
+signal nav_back()
 
 class AvatarPortrait extends Control:
 	var avatar_id: String = "falcon"
@@ -80,6 +84,8 @@ var _lobby_hall_list := VBoxContainer.new()
 var _lobby_stats_lbl := Label.new()
 var _lobby_tip_lbl := Label.new()
 var _lobby_row_lbls: Dictionary = {}
+var _btn_lobby_music := Button.new()
+var _btn_lobby_sound := Button.new()
 
 # Hall refs
 var _hall_rows_box := VBoxContainer.new()
@@ -218,6 +224,18 @@ func _build_lobby_panel() -> void:
 
 	_lobby_record_lbl = _make_lbl("RECORDE: —", 12, AMBER, HORIZONTAL_ALIGNMENT_RIGHT)
 	hdr.add_child(_lobby_record_lbl)
+
+	_btn_lobby_music = _make_btn("♪ MÚSICA: ON", Vector2(114, 34), Color("102a24"), GREEN, GREEN, 11)
+	_btn_lobby_music.pressed.connect(func() -> void:
+		music_toggled.emit()
+	)
+	hdr.add_child(_btn_lobby_music)
+
+	_btn_lobby_sound = _make_btn("🔊 SOM: ON", Vector2(100, 34), Color("102a24"), GREEN, GREEN, 11)
+	_btn_lobby_sound.pressed.connect(func() -> void:
+		sound_toggled.emit()
+	)
+	hdr.add_child(_btn_lobby_sound)
 
 	var btn_open_hall := _make_btn("🏆 HALL COMPLETO", Vector2(142, 34), Color("1f2937"), GOLD, GOLD, 12)
 	btn_open_hall.pressed.connect(func() -> void:
@@ -529,8 +547,8 @@ func _build_hall_panel() -> void:
 	th.add_theme_constant_override("separation", 8)
 	root.add_child(th)
 	for col_def in [
-		["POS", 48], ["AVATAR", 54], ["PILOTO", 210], ["MEDALHA", 110],
-		["ANÉIS", 70], ["FOTOS", 64], ["TEMPO", 84], ["PONTOS", 110],
+		["POS", 42], ["AVATAR", 46], ["PILOTO", 180], ["MUNDO", 74], ["MEDALHA", 98],
+		["OBJ.", 62], ["FOTOS", 56], ["TEMPO", 74], ["PONTOS", 96],
 	]:
 		var l := _make_lbl(str(col_def[0]), 11, MUTED)
 		l.custom_minimum_size = Vector2(float(col_def[1]), 20)
@@ -866,6 +884,7 @@ func confirm_rc2_current() -> void:
 		_confirm_results_rc()
 
 func cancel_rc2_current() -> void:
+	nav_back.emit()
 	if showing_hall:
 		close_hall()
 	elif _results_panel.visible:
@@ -934,12 +953,16 @@ func handle_rc2_nav(dt: float, axes: Vector4, dials: Vector2, rc_fresh: bool) ->
 		if step_dy != 0:
 			_rc_lobby_row = posmod(_rc_lobby_row + step_dy, 6)
 			_last_render_key = ""
+			nav_moved.emit()
 		if step_dx != 0:
 			_apply_lobby_rc_delta(step_dx)
+			if _rc_lobby_row == 5:
+				nav_moved.emit()
 	elif _results_panel.visible:
 		if step_dx != 0:
 			_rc_res_action = posmod(_rc_res_action + step_dx, 4)
 			_last_render_key = ""
+			nav_moved.emit()
 
 	var dr := 1 if dials.y >= 0.70 else (-1 if dials.y <= -0.70 else 0)
 	if dr != 0 and dr != _rc_dial_r_prev:
@@ -968,7 +991,19 @@ func _format_secs(seconds: float) -> String:
 
 func _clear_children(container: Control) -> void:
 	for ch in container.get_children():
+		container.remove_child(ch)
 		ch.queue_free()
+
+func _short_world_tag(world_id: String) -> String:
+	match world_id.strip_edges().to_upper():
+		"ARENA":
+			return "ARN"
+		"PAMPA":
+			return "PMP"
+		"FARM":
+			return "FRM"
+		_:
+			return "LEG"
 
 func _build_hall_row(rank: int, entry: Dictionary, is_highlighted: bool, compact: bool) -> PanelContainer:
 	var row_panel := PanelContainer.new()
@@ -987,14 +1022,14 @@ func _build_hall_row(rank: int, entry: Dictionary, is_highlighted: bool, compact
 	row_panel.add_child(h)
 
 	var l_rank := _make_lbl("#%d" % rank, 12 if compact else 13, rank_col)
-	l_rank.custom_minimum_size = Vector2(34 if compact else 48, 0)
+	l_rank.custom_minimum_size = Vector2(30 if compact else 42, 0)
 	h.add_child(l_rank)
 
 	var p := AvatarPortrait.new()
 	p.custom_minimum_size = Vector2(24, 24) if compact else Vector2(30, 30)
 	p.set_avatar(str(entry.get("avatar_id", "falcon")), is_highlighted)
 	var p_wrap := CenterContainer.new()
-	p_wrap.custom_minimum_size = Vector2(28 if compact else 54, 26 if compact else 30)
+	p_wrap.custom_minimum_size = Vector2(28 if compact else 46, 26 if compact else 30)
 	p_wrap.add_child(p)
 	h.add_child(p_wrap)
 
@@ -1004,32 +1039,39 @@ func _build_hall_row(rank: int, entry: Dictionary, is_highlighted: bool, compact
 	elif bool(entry.get("is_seed", false)):
 		pname += " [REF]"
 	var l_name := _make_lbl(pname, 12, GREEN if is_highlighted else INK)
-	l_name.custom_minimum_size = Vector2(130 if compact else 210, 0)
+	l_name.custom_minimum_size = Vector2(110 if compact else 180, 0)
 	l_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l_name.clip_text = true
 	h.add_child(l_name)
 
+	var w_id := str(entry.get("world_id", "LEGACY")).strip_edges().to_upper()
+	if w_id.is_empty():
+		w_id = "LEGACY"
+	var l_world := _make_lbl(_short_world_tag(w_id) if compact else w_id, 9 if compact else 10, CYAN if w_id != "LEGACY" else MUTED)
+	l_world.custom_minimum_size = Vector2(32 if compact else 74, 0)
+	h.add_child(l_world)
+
 	var med := str(entry.get("medal", "CONCLUÍDO"))
 	var l_med := _make_lbl(med, 10 if compact else 11, _medal_color(med))
-	l_med.custom_minimum_size = Vector2(70 if compact else 110, 0)
+	l_med.custom_minimum_size = Vector2(64 if compact else 98, 0)
 	h.add_child(l_med)
 
 	var cps_txt := "%d/%d" % [int(entry.get("checkpoints", 0)), int(entry.get("total_cp", 5))]
 	var l_cps := _make_lbl(cps_txt, 11, MUTED)
-	l_cps.custom_minimum_size = Vector2(36 if compact else 70, 0)
+	l_cps.custom_minimum_size = Vector2(34 if compact else 62, 0)
 	h.add_child(l_cps)
 
 	if not compact:
 		var l_ph := _make_lbl("%d" % int(entry.get("photos", 0)), 11, CYAN)
-		l_ph.custom_minimum_size = Vector2(64, 0)
+		l_ph.custom_minimum_size = Vector2(56, 0)
 		h.add_child(l_ph)
 
 		var l_tm := _make_lbl("%.1fs" % float(entry.get("elapsed_s", 0.0)), 11, MUTED)
-		l_tm.custom_minimum_size = Vector2(84, 0)
+		l_tm.custom_minimum_size = Vector2(74, 0)
 		h.add_child(l_tm)
 
 	var l_sc := _make_lbl("%d" % int(entry.get("score", 0)), 13 if compact else 14, GOLD if rank == 1 else INK, HORIZONTAL_ALIGNMENT_RIGHT)
-	l_sc.custom_minimum_size = Vector2(62 if compact else 110, 0)
+	l_sc.custom_minimum_size = Vector2(56 if compact else 96, 0)
 	h.add_child(l_sc)
 
 	return row_panel
@@ -1096,13 +1138,20 @@ func update_state(snap: Dictionary) -> void:
 	var wid := str(g.get("selected_world_id", snap.get("world_id", "LEGACY")))
 	_selected_world_id = wid
 	var src_str := str(snap.get("source", "RC2"))
+	var snd_muted := bool(snap.get("sound_muted", false))
+	var mus_on := bool(snap.get("music_enabled", true))
 
-	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d|%s|%d|%d|%d|%s" % [
-		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode, wid, _rc_lobby_row, _rc_lobby_action, _rc_res_action, src_str
+	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d|%s|%d|%d|%d|%s|%s|%s" % [
+		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode, wid, _rc_lobby_row, _rc_lobby_action, _rc_res_action, src_str, str(snd_muted), str(mus_on)
 	]
 	if key == _last_render_key:
 		return
 	_last_render_key = key
+
+	_btn_lobby_music.text = "♪ MÚSICA: ON" if mus_on else "♪ MÚSICA: OFF"
+	_style_btn(_btn_lobby_music, Color("102a24") if mus_on else Color("17232e"), GREEN if mus_on else Color("3b5769"), GREEN if mus_on else MUTED, 11, 1)
+	_btn_lobby_sound.text = "🔊 SOM: OFF" if snd_muted else "🔊 SOM: ON"
+	_style_btn(_btn_lobby_sound, Color("36181f") if snd_muted else Color("102a24"), RED if snd_muted else GREEN, RED if snd_muted else GREEN, 11, 1)
 
 	var av := GameAvatars.get_by_id(av_id)
 	var av_accent: Color = av["accent"]
@@ -1220,16 +1269,28 @@ func update_state(snap: Dictionary) -> void:
 		_res_medal_lbl.add_theme_color_override("font_color", med_col)
 
 		_clear_children(_res_breakdown_box)
-		_add_breakdown_row("Checkpoints (%d/%d)" % [int(g.get("next_cp", 0)), int(g.get("total_cp", 5))], "+%d PTS" % int(g.get("cp_pts", 0)), GREEN)
-		_add_breakdown_row("Bônus Streak (Máx x%d)" % int(g.get("max_streak", 0)), "+%d PTS" % int(g.get("streak_bonus_pts", 0)), AMBER)
-		_add_breakdown_row("Fotos Bônus (%d/4)" % int(g.get("photos_awarded", 0)), "+%d PTS" % int(g.get("photo_pts", 0)), CYAN)
-		_add_breakdown_row("Pouso Home Pad", "+%d PTS" % int(g.get("landing_bonus_pts", 0)), GREEN)
-		_add_breakdown_row("Bônus de Tempo", "+%d PTS" % int(g.get("time_bonus_pts", 0)), CYAN)
-		var col_pen := int(g.get("collision_penalty_pts", 0))
-		_add_breakdown_row("Colisões (%d)" % int(g.get("collisions_in_run", 0)), ("-%d PTS" % col_pen) if col_pen > 0 else "0 PTS", RED if col_pen > 0 else MUTED)
-		_add_breakdown_row("Tempo de Voo", "%.1fs" % float(g.get("elapsed_s", 0.0)), MUTED)
-		_add_breakdown_row("Posição no Hall", ("#%d" % rank) if rank > 0 else "Fora do Top 10", GOLD if rank == 1 else (GREEN if rank > 0 else MUTED))
-		_add_breakdown_row("PONTUAÇÃO TOTAL", "%d PTS" % sc, GOLD, 16)
+		var run_kind := str(g.get("last_run_kind", "checkpoints"))
+		var run_world := str(g.get("last_run_world_id", wid))
+		_add_breakdown_row("Mundo", run_world, CYAN)
+		if run_kind == "mission":
+			_add_breakdown_row("Objetivos (%d/%d)" % [int(g.get("next_cp", 0)), int(g.get("total_cp", 3))], "+%d PTS" % sc, GREEN)
+			_add_breakdown_row("Fotos Válidas", "%d" % int(g.get("photos_awarded", 0)), CYAN)
+			var col_cnt := int(g.get("collisions_in_run", 0))
+			_add_breakdown_row("Colisões", "%d" % col_cnt, RED if col_cnt > 0 else MUTED)
+			_add_breakdown_row("Tempo de Voo", "%.1fs" % float(g.get("elapsed_s", 0.0)), MUTED)
+			_add_breakdown_row("Posição no Hall", ("#%d" % rank) if rank > 0 else "Fora do Top 10", GOLD if rank == 1 else (GREEN if rank > 0 else MUTED))
+			_add_breakdown_row("PONTUAÇÃO TOTAL", "%d PTS" % sc, GOLD, 16)
+		else:
+			_add_breakdown_row("Checkpoints (%d/%d)" % [int(g.get("next_cp", 0)), int(g.get("total_cp", 5))], "+%d PTS" % int(g.get("cp_pts", 0)), GREEN)
+			_add_breakdown_row("Bônus Streak (Máx x%d)" % int(g.get("max_streak", 0)), "+%d PTS" % int(g.get("streak_bonus_pts", 0)), AMBER)
+			_add_breakdown_row("Fotos Bônus (%d/4)" % int(g.get("photos_awarded", 0)), "+%d PTS" % int(g.get("photo_pts", 0)), CYAN)
+			_add_breakdown_row("Pouso Home Pad", "+%d PTS" % int(g.get("landing_bonus_pts", 0)), GREEN)
+			_add_breakdown_row("Bônus de Tempo", "+%d PTS" % int(g.get("time_bonus_pts", 0)), CYAN)
+			var col_pen := int(g.get("collision_penalty_pts", 0))
+			_add_breakdown_row("Colisões (%d)" % int(g.get("collisions_in_run", 0)), ("-%d PTS" % col_pen) if col_pen > 0 else "0 PTS", RED if col_pen > 0 else MUTED)
+			_add_breakdown_row("Tempo de Voo", "%.1fs" % float(g.get("elapsed_s", 0.0)), MUTED)
+			_add_breakdown_row("Posição no Hall", ("#%d" % rank) if rank > 0 else "Fora do Top 10", GOLD if rank == 1 else (GREEN if rank > 0 else MUTED))
+			_add_breakdown_row("PONTUAÇÃO TOTAL", "%d PTS" % sc, GOLD, 16)
 
 		_populate_hall_list(_res_hall_list, entries, highlight_id, 6, true)
 		_style_btn(_btn_retry, Color("0f3a30"), AMBER if (src_str == "RC2" and _rc_res_action == 0) else av_accent, Color.WHITE, 14, 3 if (src_str == "RC2" and _rc_res_action == 0) else 2)

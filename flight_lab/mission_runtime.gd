@@ -18,9 +18,11 @@ var elapsed_s: float = 0.0
 var medal: String = ""
 var objectives: Array[Dictionary] = []
 var completed_ids: Dictionary = {}
+var photos_valid: int = 0
 
 var _exp_catalog: Dictionary = {}
 var _catalog_loaded: bool = false
+var _last_countdown_sec: int = -1
 
 func _load_catalog() -> void:
 	if _catalog_loaded:
@@ -85,6 +87,8 @@ func set_inactive() -> void:
 	completed_ids.clear()
 	score = 0
 	medal = ""
+	photos_valid = 0
+	_last_countdown_sec = -1
 
 func reset_run() -> void:
 	time_left_s = time_limit_s
@@ -95,6 +99,8 @@ func reset_run() -> void:
 	score = 0
 	medal = ""
 	completed_ids.clear()
+	photos_valid = 0
+	_last_countdown_sec = -1
 
 func _compute_medal() -> String:
 	var ratio: float = float(score) / float(maxi(1, max_score))
@@ -171,12 +177,20 @@ func _all_photo_locate_done() -> bool:
 func step(dt: float, _drone_pos: Vector3, airborne: bool, cam: Camera3D, world_targets: Array[Dictionary], obstacles: Array[Dictionary]) -> Dictionary:
 	if not active or finished:
 		return {}
+	var just_started := false
 	if airborne and not started:
 		started = true
+		just_started = true
+	var tick_sec := -1
 	if started:
 		elapsed_s += dt
 		if time_limit_s > 0.0:
 			time_left_s = maxf(0.0, time_left_s - dt)
+			if time_left_s > 0.0 and time_left_s <= 10.0:
+				var sec_now := int(ceilf(time_left_s))
+				if sec_now != _last_countdown_sec:
+					_last_countdown_sec = sec_now
+					tick_sec = sec_now
 			if time_left_s <= 0.0:
 				finished = true
 				timed_out = true
@@ -202,6 +216,10 @@ func step(dt: float, _drone_pos: Vector3, airborne: bool, cam: Camera3D, world_t
 					"points": pts,
 					"all_done": _all_photo_locate_done(),
 				}
+	if just_started:
+		return {"event": "START"}
+	if tick_sec > 0:
+		return {"event": "TICK", "sec": tick_sec}
 	return {}
 
 func on_photo(drone_pos: Vector3, cam: Camera3D, world_targets: Array[Dictionary], obstacles: Array[Dictionary]) -> Dictionary:
@@ -227,9 +245,11 @@ func on_photo(drone_pos: Vector3, cam: Camera3D, world_targets: Array[Dictionary
 							completed_ids[loid] = true
 							score += int(lobj.get("points", 0))
 				completed_ids[oid] = true
+				photos_valid += 1
 				var pts: int = int(obj.get("points", 400))
 				score += pts
 				return {
+					"event": "OBJECTIVE",
 					"awarded": pts,
 					"id": oid,
 					"target_id": tid,
@@ -263,7 +283,10 @@ func get_snapshot() -> Dictionary:
 		"experience_revision": experience_revision,
 		"score": score,
 		"max_score": max_score,
+		"time_limit_s": time_limit_s,
 		"time_left_s": time_left_s,
+		"elapsed_s": elapsed_s,
+		"photos_valid": photos_valid,
 		"done_count": completed_ids.size(),
 		"total_count": objectives.size(),
 		"all_targets_done": _all_photo_locate_done(),

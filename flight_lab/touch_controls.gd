@@ -122,7 +122,8 @@ func update_state(snap: Dictionary) -> void:
 	_style_btn(b_out, Color("10202b"), Color("59d9ef") if out_lbl == "HDMI" else Color("2f4b5e"), Color("ffffff"))
 
 	var g_info: Dictionary = snap.get("game", {})
-	var g_active := bool(g_info.get("active", false))
+	var m_info: Dictionary = snap.get("mission", {})
+	var g_active := bool(g_info.get("active", false)) or bool(m_info.get("active", false))
 	var b_game: Button = _buttons["game"]
 	b_game.visible = not g_active
 	if b_game.visible:

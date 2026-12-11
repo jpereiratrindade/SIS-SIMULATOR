@@ -10,6 +10,7 @@ signal max_fps_selected(fps_limit: int)
 signal quality_selected(quality_id: String)
 signal source_selected(src_id: String)
 signal audio_out_selected(audio_id: String)
+signal music_enabled_selected(enabled: bool)
 signal refresh_screens_requested()
 signal closed()
 
@@ -41,6 +42,7 @@ var _quality_btns: Dictionary = {}
 var _source_btns: Dictionary = {}
 var _source_note := Label.new()
 var _audio_btns: Dictionary = {}
+var _music_btns: Dictionary = {}
 
 var _screens_sig := ""
 
@@ -247,13 +249,23 @@ func _build_ui() -> void:
 		r_aud.add_child(b)
 		_audio_btns[aid] = b
 
+	# Música de fundo (Modo Game)
+	var r_mus := _make_row("Música (Modo Game):")
+	root.add_child(r_mus)
+	for mus_pair in [[true, "Ligada"], [false, "Desligada"]]:
+		var m_on: bool = mus_pair[0]
+		var b := _make_btn(mus_pair[1], 112.0, 28.0)
+		b.pressed.connect(func() -> void: music_enabled_selected.emit(m_on))
+		r_mus.add_child(b)
+		_music_btns[m_on] = b
+
 func _layout() -> void:
 	var w := size.x
 	var h := size.y
 	if w < 100.0 or h < 100.0:
 		return
 	var pw := clampf(w - 40.0, 520.0, 690.0)
-	var ph := clampf(h - 40.0, 410.0, 485.0)
+	var ph := clampf(h - 40.0, 445.0, 525.0)
 	_panel.position = Vector2((w - pw) * 0.5, (h - ph) * 0.5)
 	_panel.size = Vector2(pw, ph)
 
@@ -340,6 +352,7 @@ func update_state(snap: Dictionary) -> void:
 	_apply_selected_style(_quality_btns, str(env_snap.get("quality", "MEDIA")), CYAN)
 	_apply_selected_style(_source_btns, src, GREEN)
 	_apply_selected_style(_audio_btns, str(env_snap.get("audio_out", "hdmi")), CYAN)
+	_apply_selected_style(_music_btns, bool(env_snap.get("music_enabled", true)), GREEN)
 
 	_wayland_note.visible = bool(env_snap.get("is_wayland", false))
 	var airborne := bool(snap.get("airborne", false))

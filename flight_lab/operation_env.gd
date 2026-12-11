@@ -32,6 +32,7 @@ var window_mode: String = "WINDOWED"
 var max_fps: int = 60
 var quality: String = "MEDIA"
 var audio_out: String = "hdmi"
+var music_enabled: bool = true
 
 func configure_path(path: String) -> void:
 	prefs_path = path if not path.is_empty() else DEFAULT_PREFS_PATH
@@ -84,6 +85,8 @@ func load_prefs() -> void:
 		quality = _sanitize_quality(str(d.get("quality", "MEDIA")))
 	if d.has("audio_out"):
 		audio_out = _sanitize_audio_out(str(d.get("audio_out", "hdmi")))
+	if d.has("music_enabled"):
+		music_enabled = bool(d.get("music_enabled", true))
 
 func save_prefs() -> void:
 	var payload := {
@@ -94,6 +97,7 @@ func save_prefs() -> void:
 		"max_fps": max_fps,
 		"quality": quality,
 		"audio_out": audio_out,
+		"music_enabled": music_enabled,
 	}
 	var f := FileAccess.open(prefs_path, FileAccess.WRITE)
 	if f != null:
@@ -282,6 +286,7 @@ func get_snapshot() -> Dictionary:
 		"quality": quality,
 		"quality_label": str(QUALITY_LABELS.get(quality, "Média")),
 		"audio_out": audio_out,
+		"music_enabled": music_enabled,
 		"display_server": get_display_server_label(),
 		"is_wayland": is_wayland(),
 	}

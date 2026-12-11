@@ -17,11 +17,11 @@ var copilot_cmd: Dictionary = {}
 var last_ack_payload: Dictionary = {}
 var last_result_payload: Dictionary = {}
 
-var _http: HTTPRequest = HTTPRequest.new()
-var _tx_http: HTTPRequest = HTTPRequest.new()
-var _ack_http: HTTPRequest = HTTPRequest.new()
-var _res_http: HTTPRequest = HTTPRequest.new()
-var _timer: Timer = Timer.new()
+var _http: HTTPRequest
+var _tx_http: HTTPRequest
+var _ack_http: HTTPRequest
+var _res_http: HTTPRequest
+var _timer: Timer
 var _tx_accum: float = 0.0
 var _service_token: String = ""
 
@@ -29,15 +29,20 @@ func _ready() -> void:
 	_load_service_token()
 	if "--smoke-test" in OS.get_cmdline_user_args():
 		return
+	_http = HTTPRequest.new()
 	add_child(_http)
 	_http.timeout = 0.3
 	_http.request_completed.connect(_received)
+	_tx_http = HTTPRequest.new()
 	add_child(_tx_http)
 	_tx_http.timeout = 0.3
+	_ack_http = HTTPRequest.new()
 	add_child(_ack_http)
 	_ack_http.timeout = 0.5
+	_res_http = HTTPRequest.new()
 	add_child(_res_http)
 	_res_http.timeout = 1.0
+	_timer = Timer.new()
 	add_child(_timer)
 	_timer.wait_time = 0.4
 	_timer.timeout.connect(_poll)
@@ -56,11 +61,11 @@ func _load_service_token() -> void:
 		_service_token = FileAccess.get_file_as_string(tok_path).strip_edges()
 
 func _poll() -> void:
-	if _http.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED:
+	if _http != null and _http.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED:
 		_http.request(URL)
 
 func send_telemetry(dt: float, payload: Dictionary) -> void:
-	if "--smoke-test" in OS.get_cmdline_user_args() or not online:
+	if "--smoke-test" in OS.get_cmdline_user_args() or not online or _tx_http == null:
 		return
 	_tx_accum += dt
 	if _tx_accum < 0.2:
@@ -80,7 +85,7 @@ func send_ack(sess_id: String, cmd_id: String, ack_state: String, detail: String
 		"detail": detail,
 	}
 	last_ack_payload = payload
-	if "--smoke-test" in OS.get_cmdline_user_args() or not online:
+	if "--smoke-test" in OS.get_cmdline_user_args() or not online or _ack_http == null:
 		return
 	if _service_token.is_empty():
 		_load_service_token()
@@ -98,7 +103,7 @@ func send_result(payload: Dictionary) -> void:
 	if sess_id.is_empty():
 		return
 	last_result_payload = payload.duplicate(true)
-	if "--smoke-test" in OS.get_cmdline_user_args() or not online:
+	if "--smoke-test" in OS.get_cmdline_user_args() or not online or _res_http == null:
 		return
 	if _service_token.is_empty():
 		_load_service_token()

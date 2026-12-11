@@ -2,6 +2,7 @@ extends Control
 ## RC 2 operated 4x4 Quick Menu OSD (100% mouse-free, works without window focus).
 
 signal action_triggered(action_name: String)
+signal cursor_moved()
 signal closed()
 
 const INK := Color("e9f1f6")
@@ -83,6 +84,7 @@ func move_cursor(dx: int, dy: int) -> void:
 	row = posmod(row + dy, rows)
 	selected_idx = clampi(row * COLS + col, 0, ITEMS.size() - 1)
 	_refresh_highlight()
+	cursor_moved.emit()
 
 func confirm_selected() -> void:
 	if selected_idx < 0 or selected_idx >= ITEMS.size():
@@ -264,6 +266,7 @@ func handle_rc2_input(dt: float, axes: Vector4, dials: Vector2, rc_fresh: bool) 
 	if dl != 0 and dl != _dial_l_dir:
 		selected_idx = posmod(selected_idx + dl, ITEMS.size())
 		_refresh_highlight()
+		cursor_moved.emit()
 	_dial_l_dir = dl
 
 	# Dial R confirms (+) or closes (-)

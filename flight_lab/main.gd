@@ -199,6 +199,7 @@ func _ready() -> void:
 		if bool(pres.get("recovered", false)):
 			_toast(str(pres.get("reason", "Monitor recuperado para Monitor 1")))
 		sfx.configure_output(audio_out_pref)
+		sfx.set_music_enabled(op_env.music_enabled)
 		if "--game" in OS.get_cmdline_user_args():
 			call_deferred("_enter_game_mode", false)
 
@@ -616,6 +617,42 @@ func _smoke_test() -> void:
 	if not _test_rc2_handsfree():
 		get_tree().quit(37)
 		return
+	# Audio BGM, polyphonic SFX, mission elapsed_s, and Hall >5 checkpoint normalization
+	var mus_prev := sfx.music_enabled
+	var mus_toggled := sfx.toggle_music()
+	if mus_toggled == mus_prev:
+		push_error("FLIGHT_AUDIO_MUSIC_TOGGLE_FAILED")
+		get_tree().quit(38)
+		return
+	sfx.set_music_enabled(true)
+	sfx.play_event("photo")
+	sfx.play_event("photo_bonus")
+	sfx.update_bgm(0.05, true, true, false, false, false)
+	_apply_world("PAMPA")
+	mission_rt.configure_for_experience("PAMPA-GAME-001", "game", 180.0)
+	mission_rt.step(0.25, Vector3(0.0, 5.0, 0.0), true, onboard_cam.cam, world_targets, ops.obstacles)
+	var m_snap_t := mission_rt.get_snapshot()
+	if float(m_snap_t.get("elapsed_s", 0.0)) <= 0.0:
+		push_error("FLIGHT_MISSION_ELAPSED_FAILED")
+		get_tree().quit(39)
+		return
+	var tmp_hof := "user://smoke_audio_hof.json"
+	var tmp_prof := "user://smoke_audio_prof.json"
+	game.hall.configure_paths(tmp_hof, tmp_prof)
+	game.hall.load_all()
+	var norm7 := game.hall._normalize_entry({"checkpoints": 7, "total_cp": 7, "world_id": "ARENA"})
+	var ext_rec := game.record_external_mission(m_snap_t, "TIMEOUT", "PAMPA")
+	if int(norm7.get("checkpoints", 0)) != 7 or not bool(ext_rec.get("in_hall", false)) or game.last_run_kind != "mission" or game.elapsed_s <= 0.0:
+		push_error("FLIGHT_HALL_MISSION_RECORD_FAILED")
+		get_tree().quit(40)
+		return
+	mission_rt.set_inactive()
+	game.set_active(false)
+	game_ui.close_all()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_hof))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_prof))
+	game.hall.configure_paths(GameHall.DEFAULT_HALL_PATH, GameHall.DEFAULT_PROFILE_PATH)
+	game.hall.load_all()
 	_apply_world("LEGACY")
 	_apply_scenario("LIVRE")
 	for i in range(4):
@@ -623,6 +660,7 @@ func _smoke_test() -> void:
 		await get_tree().physics_frame
 		await get_tree().process_frame
 	view = 0
+	await get_tree().process_frame
 	print("FLIGHT_SMOKE_READY scene=", scene_name)
 	print("FLIGHT_EXP00_B_READY cameras=4 rotors=", visuals.rotors.size())
 	print("FLIGHT_RC2_FULL_READY")
@@ -947,6 +985,7 @@ func _build_hud() -> void:
 	layer.add_child(rc2_menu)
 	touch_ui.action_triggered.connect(_on_touch_action)
 	rc2_menu.action_triggered.connect(_on_rc2_menu_action)
+	rc2_menu.cursor_moved.connect(func() -> void: sfx.play_event("ui_move"))
 	rc2_menu.closed.connect(_on_rc2_menu_closed)
 	game_ui.play_requested.connect(_on_game_play_requested)
 	game_ui.resume_requested.connect(_on_game_resume_requested)
@@ -961,6 +1000,10 @@ func _build_hud() -> void:
 	game_ui.menu_toggled.connect(_on_game_menu_toggled)
 	game_ui.hall_toggled.connect(_on_game_hall_toggled)
 	game_ui.exit_game_requested.connect(_exit_game_mode)
+	game_ui.music_toggled.connect(_toggle_game_music)
+	game_ui.sound_toggled.connect(func() -> void: _execute_action("toggle_sound"))
+	game_ui.nav_moved.connect(func() -> void: sfx.play_event("ui_move"))
+	game_ui.nav_back.connect(func() -> void: sfx.play_event("ui_back"))
 	env_ui.op_mode_selected.connect(_on_env_op_mode_selected)
 	env_ui.screen_selected.connect(_on_env_screen_selected)
 	env_ui.window_mode_selected.connect(_on_env_window_mode_selected)
@@ -968,6 +1011,7 @@ func _build_hud() -> void:
 	env_ui.quality_selected.connect(_on_env_quality_selected)
 	env_ui.source_selected.connect(_on_env_source_selected)
 	env_ui.audio_out_selected.connect(_on_env_audio_out_selected)
+	env_ui.music_enabled_selected.connect(_on_env_music_selected)
 	env_ui.refresh_screens_requested.connect(_on_env_refresh_screens)
 	env_ui.closed.connect(func() -> void: sfx.play_event("ui_select"))
 
@@ -1295,7 +1339,7 @@ func _capture_photo(dry_run: bool = false) -> void:
 		var m_res := mission_rt.on_photo(drone.position, onboard_cam.cam, world_targets, ops.obstacles)
 		g_bonus = int(m_res.get("awarded", 0))
 		if g_bonus > 0:
-			sfx.play_event("checkpoint")
+			sfx.play_event("all_rings_done" if bool(m_res.get("all_done", false)) else "photo_bonus")
 			var msg_suffix := "VOLTE E POUSE NO HOME PAD!" if bool(m_res.get("all_done", false)) else "OBJETIVO CONCLUÍDO"
 			_toast("ALVO %s PHOTO (+%d PTS) • %s" % [str(m_res.get("target_id", "")), g_bonus, msg_suffix])
 		else:
@@ -1303,6 +1347,7 @@ func _capture_photo(dry_run: bool = false) -> void:
 	elif game.active:
 		g_bonus = game.on_photo()
 		if g_bonus > 0:
+			sfx.play_event("photo_bonus")
 			_toast("FOTO #%d (+%d PTS GAME!)" % [photo_count, g_bonus])
 		else:
 			_toast("FOTO #%d CAPTURADA" % photo_count)
@@ -1438,11 +1483,13 @@ func _execute_action(action: String, dry_run: bool = false) -> void:
 		"cycle_camera":
 			view = (view + 1) % 4
 			var views := ["EXTERNA", "FPV", "VLOS", "ORBITAL"]
+			sfx.play_event("mode_switch")
 			_toast("CÂMERA " + views[view])
 		"toggle_hud":
 			hud.details = not hud.details
 		"flight_pause":
 			_toggle_flight_pause()
+			sfx.play_event("mode_switch")
 		"toggle_rth":
 			if rth_active:
 				_cancel_rth("RTH CANCELADO")
@@ -1450,6 +1497,7 @@ func _execute_action(action: String, dry_run: bool = false) -> void:
 				_start_rth()
 		"set_home":
 			_set_home()
+			sfx.play_event("mode_switch")
 		"take_photo":
 			_capture_photo(dry_run)
 		"toggle_record":
@@ -1465,6 +1513,7 @@ func _execute_action(action: String, dry_run: bool = false) -> void:
 			_toast("CÂMERA: " + ("VÍDEO" if ops.camera_mode == "VIDEO" else "FOTO"))
 		"cycle_mode":
 			mode = (mode + 1) % 3
+			sfx.play_event("mode_switch")
 			_toast("MODO " + mode_names[mode])
 		"zoom_reset":
 			zoom_factor = 1.0
@@ -1582,6 +1631,20 @@ func _on_env_audio_out_selected(audio_id: String) -> void:
 	op_env.save_prefs()
 	_toast("SAÍDA DE ÁUDIO: " + sfx.output_device_label)
 	sfx.play_event("ui_select")
+
+func _toggle_game_music() -> void:
+	var on := sfx.toggle_music()
+	op_env.music_enabled = on
+	op_env.save_prefs()
+	sfx.play_event("ui_select")
+	_toast("MÚSICA GAME: LIGADA" if on else "MÚSICA GAME: DESLIGADA")
+
+func _on_env_music_selected(enabled: bool) -> void:
+	sfx.set_music_enabled(enabled)
+	op_env.music_enabled = sfx.music_enabled
+	op_env.save_prefs()
+	sfx.play_event("ui_select")
+	_toast("MÚSICA GAME: LIGADA" if sfx.music_enabled else "MÚSICA GAME: DESLIGADA")
 
 func _on_env_refresh_screens() -> void:
 	var pres := op_env.apply_presentation(_sun, get_viewport())
@@ -2037,6 +2100,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_on_game_menu_toggled()
 			KEY_F5:
 				_on_game_hall_toggled()
+			KEY_F6:
+				_execute_action("cycle_audio_out")
+			KEY_L:
+				if event.shift_pressed:
+					_toggle_game_music()
+				else:
+					_execute_action("toggle_sound")
 			KEY_ESCAPE:
 				game_ui.handle_escape()
 		return
@@ -2082,7 +2152,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_X:
 			ops.signal_loss_timer = 6.0
 			_toast("SIMULAÇÃO: PERDA DE SINAL O4!")
-		KEY_L: _execute_action("toggle_sound")
+		KEY_L:
+			if event.shift_pressed:
+				_toggle_game_music()
+			else:
+				_execute_action("toggle_sound")
 		KEY_R: _reset_drone()
 		KEY_ESCAPE:
 			if game.active or mission_rt.active:
@@ -2358,8 +2432,13 @@ func _physics_process(dt: float) -> void:
 			onboard_cam.sync_pose(drone.position, heading, gimbal_deg, zoom_factor)
 			var mev := mission_rt.step(dt, drone.position, airborne, onboard_cam.cam, world_targets, ops.obstacles)
 			var m_event: String = str(mev.get("event", ""))
-			if m_event == "OBJECTIVE":
-				sfx.play_event("checkpoint")
+			if m_event == "START":
+				sfx.play_event("game_start")
+			elif m_event == "TICK":
+				var m_sec := int(mev.get("sec", 10))
+				sfx.play_event("countdown_tick", 1.15 if m_sec <= 3 else 1.0)
+			elif m_event == "OBJECTIVE":
+				sfx.play_event("all_rings_done" if bool(mev.get("all_done", false)) else "checkpoint")
 				_toast("ALVO LOCALIZADO: %s (+%d PTS)" % [str(mev.get("target_id", "")), int(mev.get("points", 0))])
 			elif m_event == "TIMEOUT":
 				if _local_mission_run:
@@ -2377,13 +2456,18 @@ func _physics_process(dt: float) -> void:
 			if g_event == "START":
 				sfx.play_event("game_start")
 			elif g_event == "TICK":
-				sfx.play_event("countdown_tick")
+				var g_sec := int(gev.get("sec", 10))
+				sfx.play_event("countdown_tick", 1.15 if g_sec <= 3 else 1.0)
 			elif g_event == "CHECKPOINT":
-				sfx.play_event("checkpoint")
-				var gained_pts := int(gev.get("points", 150))
+				var all_done_cp := bool(gev.get("all_done", false))
 				var st_val := int(gev.get("streak", 1))
+				if all_done_cp:
+					sfx.play_event("all_rings_done")
+				else:
+					sfx.play_event("checkpoint", pow(1.059463, minf(float(st_val - 1), 6.0)))
+				var gained_pts := int(gev.get("points", 150))
 				var st_tag := " • STREAK x%d!" % st_val if st_val >= 2 else ""
-				var suffix := "POUSE NO HOME PAD!" if bool(gev.get("all_done", false)) else "SIGA PARA O PRÓXIMO ANEL"
+				var suffix := "POUSE NO HOME PAD!" if all_done_cp else "SIGA PARA O PRÓXIMO ANEL"
 				_toast("CHECKPOINT %d/%d (+%d PTS%s) • %s" % [int(gev.get("cp", 0)), int(gev.get("total", 5)), gained_pts, st_tag, suffix])
 			elif g_event == "TIMEOUT":
 				var is_rec := bool(gev.get("is_new_record", false))
@@ -2456,6 +2540,7 @@ func _physics_process(dt: float) -> void:
 			academy.send_ack(current_session_id, _applied_command_id, "running", current_world_id)
 
 		if was_airborne and not airborne:
+			sfx.play_event("touchdown")
 			var summary := ops.build_debrief(dist_home, absf(prev_vel_y))
 			var should_complete_result := false
 			if mission_rt.active:
@@ -2581,6 +2666,7 @@ func _physics_process(dt: float) -> void:
 		"toast": status_toast,
 		"copilot_callout": copilot_callout,
 		"sound_muted": sfx.muted,
+		"music_enabled": sfx.music_enabled,
 		"audio_output": sfx.output_device_label,
 		"stick_mode": stick_mode,
 		"dial_trigger_mode": dial_trigger_mode,
@@ -2636,6 +2722,13 @@ func _physics_process(dt: float) -> void:
 	}
 	sfx.update_flight((armed or airborne) and not modal_open, airborne, velocity.length(), ops.wind_speed_ms, mode, velocity.y, camera.position.distance_to(drone.position))
 	sfx.update_alerts(dt, rth_active, ops.smart_rth_countdown > 0.0, ops.critical_autoland or ops.signal_pct <= 0.5)
+	var is_game_ctx := local_game_mode or game.active or mission_rt.active or modal_open or (game.phase == "LOBBY" or game.phase == "RESULTS")
+	var countdown_urgent := false
+	if mission_rt.active and mission_rt.started and not mission_rt.finished and mission_rt.time_limit_s > 0.0 and mission_rt.time_left_s <= 10.0:
+		countdown_urgent = true
+	elif game.active and game.started and not game.finished and not game.unlimited_time and game.time_left_s <= 10.0:
+		countdown_urgent = true
+	sfx.update_bgm(dt, is_game_ctx, modal_open, airborne, armed, countdown_urgent)
 	academy.send_telemetry(dt, {
 		"contract_version": 2,
 		"world_id": current_world_id,
