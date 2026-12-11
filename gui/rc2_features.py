@@ -31,6 +31,7 @@ RC2_ACTIONS = (
     "toggle_camera_mode",
     "cycle_mode",
     "zoom_reset",
+    "create_room",
 )
 DEFAULT_C1_ACTION = "gimbal_recenter_90"
 DEFAULT_C2_ACTION = "cycle_camera"
@@ -321,6 +322,7 @@ class RC2FeatureController:
         self._dial_pressed_at = [None, None, None, None]
         self.quick_menu_seq = 0
         self.quick_menu_progress = 0.0
+        self.create_room_seq = 0
         self._dual_dial_started_at = None
         self._dual_dial_latched = False
         self._suppress_single_until_neutral = False
@@ -428,6 +430,8 @@ class RC2FeatureController:
             self.hud_seq += 1
         elif action == "zoom_reset":
             self.zoom_reset_seq += 1
+        elif action == "create_room":
+            self.create_room_seq += 1
 
     def apply_control(self, payload, now=None):
         """Validate and apply control mutations or pulse actions from HTTP/UI or physical buttons."""
@@ -652,6 +656,8 @@ class RC2FeatureController:
                 self._trigger_action("toggle_camera_mode", now=ts)
             elif action == "inject_signal_loss":
                 self.signal_loss_seq += 1
+            elif action == "create_room":
+                self._trigger_action("create_room", now=ts)
             else:
                 raise ValueError(f"Unknown action {action!r}")
 
@@ -828,6 +834,7 @@ class RC2FeatureController:
             "dial_bindings": dict(self.dial_bindings),
             "quick_menu_seq": self.quick_menu_seq,
             "quick_menu_progress": self.quick_menu_progress,
+            "create_room_seq": self.create_room_seq,
             "physical_buttons": dict(self.physical_buttons),
         }
 

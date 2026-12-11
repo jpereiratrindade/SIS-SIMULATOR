@@ -1551,6 +1551,8 @@ func _execute_action(action: String, dry_run: bool = false) -> void:
 			_toast("ZOOM 1.0x")
 		"toggle_sound":
 			_toast("SOM MUDO" if sfx.toggle_mute() else "SOM ATIVADO")
+		"create_room":
+			_trigger_create_or_announce_room()
 		"cycle_audio_out":
 			var out_lbl := sfx.cycle_output_device()
 			audio_out_pref = "default" if out_lbl != "HDMI" else "hdmi"
@@ -1705,6 +1707,7 @@ func _sync_bridge_rc2() -> void:
 		"reset_seq", "csc_seq", "set_home_seq", "camera_mode_seq", "photo_interval_seq",
 		"scenario_seq", "wind_seq", "gnss_seq", "apas_seq", "failsafe_seq",
 		"signal_loss_seq", "battery_seq", "quick_menu_seq", "shutter_seq",
+		"create_room_seq", "c1_seq", "c2_seq",
 	]
 
 	if not _seqs_initialized:
@@ -1726,6 +1729,14 @@ func _sync_bridge_rc2() -> void:
 		return
 
 	if game_ui.is_modal_open():
+		var room_modal := false
+		for rkey in ["quick_menu_seq", "c2_seq", "create_room_seq"]:
+			var rval := int(rc2.get(rkey, 0))
+			if rval != int(_seen_seqs.get(rkey, 0)):
+				_seen_seqs[rkey] = rval
+				room_modal = true
+		if room_modal:
+			_trigger_create_or_announce_room()
 		var confirm_modal := false
 		for ckey in ["shutter_seq", "csc_seq", "arm_seq"]:
 			var cval := int(rc2.get(ckey, 0))
@@ -1864,6 +1875,13 @@ func _sync_bridge_rc2() -> void:
 		if rc2.get("battery_override_pct") != null:
 			ops.set_battery(float(rc2.get("battery_override_pct", 100.0)))
 			_toast("BATERIA AJUSTADA: %.0f%%" % ops.battery_pct)
+
+	if int(rc2.get("create_room_seq", 0)) != int(_seen_seqs.get("create_room_seq", 0)):
+		_seen_seqs["create_room_seq"] = int(rc2.get("create_room_seq", 0))
+		_trigger_create_or_announce_room()
+
+	_seen_seqs["c1_seq"] = int(rc2.get("c1_seq", 0))
+	_seen_seqs["c2_seq"] = int(rc2.get("c2_seq", 0))
 
 func _apply_world(world_id: String) -> bool:
 	var res := world_loader.load_world(world_id)
@@ -2072,7 +2090,22 @@ func _apply_copilot_cmd(cmd: Dictionary) -> void:
 			sfx.play_event("copilot_radio")
 			_reset_drone()
 
+func _trigger_create_or_announce_room() -> void:
+	if mp.in_room:
+		if not mp.room_code.is_empty():
+			DisplayServer.clipboard_set(mp.room_code)
+		sfx.play_event("ui_select")
+		_toast("SALA ATIVA • CÓDIGO: %s (copiado)" % mp.room_code)
+		status_toast_timer = 5.0
+		return
+	_on_mp_create_room(mp.server_url)
+	_toast("CRIANDO SALA ONLINE...")
+	status_toast_timer = 4.0
+
 func _on_mp_create_room(srv_url: String) -> void:
+	if mp.in_room and mp.normalize_url(srv_url) == mp.server_url:
+		_trigger_create_or_announce_room()
+		return
 	mp.create_room(srv_url, game.player_name, game.avatar_id, current_world_id)
 	sfx.play_event("ui_select")
 
@@ -2090,9 +2123,13 @@ func _on_mp_room_joined(room_code_str: String, _pid: String, wid: String, create
 	if not wid.is_empty() and wid != current_world_id and not armed and not airborne and not world_loader.custom_scene_locked:
 		_apply_world(wid)
 		game.set_world_choice(wid)
+	if created_by_me and not room_code_str.is_empty():
+		DisplayServer.clipboard_set(room_code_str)
 	sfx.play_event("game_start")
 	var role_lbl := "CRIADA" if created_by_me else "CONECTADA"
 	_toast("SALA %s %s • CÓDIGO: %s" % [room_code_str, role_lbl, room_code_str])
+	if created_by_me:
+		status_toast_timer = 5.0
 
 func _on_mp_room_left() -> void:
 	_clear_remote_drones()
@@ -2250,6 +2287,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_on_game_hall_toggled()
 			KEY_F6:
 				_execute_action("cycle_audio_out")
+			KEY_F10:
+				_trigger_create_or_announce_room()
 			KEY_L:
 				if event.shift_pressed:
 					_toggle_game_music()
@@ -2282,6 +2321,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F5: _on_game_hall_toggled()
 		KEY_F6: _execute_action("cycle_audio_out")
 		KEY_F7: _cycle_world_local()
+		KEY_F10: _trigger_create_or_announce_room()
 		KEY_M: _execute_action("cycle_mode")
 		KEY_P: _execute_action("flight_pause")
 		KEY_H: _execute_action("toggle_rth")

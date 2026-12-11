@@ -114,6 +114,7 @@ var _res_medal_lbl := Label.new()
 var _res_breakdown_box := VBoxContainer.new()
 var _res_hall_list := VBoxContainer.new()
 var _btn_retry := Button.new()
+var _btn_res_room := Button.new()
 var _btn_res_swap := Button.new()
 var _btn_res_hall := Button.new()
 var _btn_res_exit := Button.new()
@@ -124,8 +125,8 @@ const RC_WORLD_ORDER := ["LEGACY", "ARENA", "PAMPA", "FARM"]
 const RC_TIME_ORDER := [120, 90, 150]
 const RC_WIND_ORDER := ["CALMO", "BRISA", "MODERADO", "FORTE", "ALEATORIO"]
 var _rc_lobby_row: int = 0 # 0: Mundo, 1: Avatar, 2: Tempo, 3: Vento, 4: Rajadas, 5: Ação
-var _rc_lobby_action: int = 0 # 0: Jogar, 1: Treinar, 2: Hall, 3: Sair
-var _rc_res_action: int = 0 # 0: Jogar novamente, 1: Lobby, 2: Hall, 3: Sair
+var _rc_lobby_action: int = 0 # 0: Jogar, 1: Sala, 2: Treinar, 3: Hall, 4: Sair
+var _rc_res_action: int = 0 # 0: Jogar novamente, 1: Sala, 2: Lobby, 3: Hall, 4: Sair
 var _rc_wait_neutral: bool = false
 var _rc_was_modal: bool = false
 var _rc_nav_dir := Vector2i.ZERO
@@ -192,13 +193,16 @@ func _make_btn(caption: String, min_size: Vector2, bg: Color = Color("132534"), 
 	_style_btn(b, bg, border, fg, font_px)
 	return b
 
-func _make_lbl(txt: String, px: int = 12, col: Color = INK, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+func _make_lbl(txt: String, px: int = 12, col: Color = INK, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT, clip: bool = false) -> Label:
 	var l := Label.new()
 	l.text = txt
 	l.horizontal_alignment = align
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.add_theme_font_size_override("font_size", px)
 	l.add_theme_color_override("font_color", col)
+	if clip:
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return l
 
 func _build_ui() -> void:
@@ -215,40 +219,42 @@ func _build_ui() -> void:
 func _build_lobby_panel() -> void:
 	_lobby_panel.add_theme_stylebox_override("panel", _make_box_style(BG_PANEL, CYAN, 2, 14))
 	_lobby_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_lobby_panel.clip_contents = true
 	add_child(_lobby_panel)
 
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 12)
+	root.add_theme_constant_override("separation", 8)
 	_lobby_panel.add_child(root)
 
 	# Header
 	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 12)
+	hdr.add_theme_constant_override("separation", 10)
 	root.add_child(hdr)
 
 	var title_col := VBoxContainer.new()
 	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_col.add_theme_constant_override("separation", 2)
 	hdr.add_child(title_col)
-	title_col.add_child(_make_lbl("FLIGHT LAB // MODO GAME", 22, GOLD))
-	title_col.add_child(_make_lbl("CIRCUITO 3D ARCADE  •  ESCOLHA SEU AVATAR E ENTRE NO HALL DA FAMA", 11, MUTED))
+	title_col.add_child(_make_lbl("FLIGHT LAB // MODO GAME", 20, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true))
+	title_col.add_child(_make_lbl("CIRCUITO 3D ARCADE  •  ESCOLHA SEU AVATAR E ENTRE NO HALL DA FAMA", 10, MUTED, HORIZONTAL_ALIGNMENT_LEFT, true))
 
-	_lobby_record_lbl = _make_lbl("RECORDE: —", 12, AMBER, HORIZONTAL_ALIGNMENT_RIGHT)
+	_lobby_record_lbl = _make_lbl("RECORDE: —", 11, AMBER, HORIZONTAL_ALIGNMENT_RIGHT, true)
+	_lobby_record_lbl.custom_minimum_size = Vector2(120, 0)
 	hdr.add_child(_lobby_record_lbl)
 
-	_btn_lobby_music = _make_btn("♪ MÚSICA: ON", Vector2(114, 34), Color("102a24"), GREEN, GREEN, 11)
+	_btn_lobby_music = _make_btn("♪ MÚSICA: ON", Vector2(102, 32), Color("102a24"), GREEN, GREEN, 11)
 	_btn_lobby_music.pressed.connect(func() -> void:
 		music_toggled.emit()
 	)
 	hdr.add_child(_btn_lobby_music)
 
-	_btn_lobby_sound = _make_btn("🔊 SOM: ON", Vector2(100, 34), Color("102a24"), GREEN, GREEN, 11)
+	_btn_lobby_sound = _make_btn("🔊 SOM: ON", Vector2(90, 32), Color("102a24"), GREEN, GREEN, 11)
 	_btn_lobby_sound.pressed.connect(func() -> void:
 		sound_toggled.emit()
 	)
 	hdr.add_child(_btn_lobby_sound)
 
-	var btn_open_hall := _make_btn("🏆 HALL COMPLETO", Vector2(142, 34), Color("1f2937"), GOLD, GOLD, 12)
+	var btn_open_hall := _make_btn("🏆 HALL COMPLETO", Vector2(124, 32), Color("1f2937"), GOLD, GOLD, 11)
 	btn_open_hall.pressed.connect(func() -> void:
 		open_hall()
 	)
@@ -257,13 +263,13 @@ func _build_lobby_panel() -> void:
 	# Body
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 16)
+	body.add_theme_constant_override("separation", 14)
 	root.add_child(body)
 
 	# Left column: Avatar spotlight + picker + world + time + wind + PLAY
 	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2(510, 0)
-	left.add_theme_constant_override("separation", 6)
+	left.custom_minimum_size = Vector2(464, 0)
+	left.add_theme_constant_override("separation", 5)
 	body.add_child(left)
 
 	var spot_card := PanelContainer.new()
@@ -271,10 +277,10 @@ func _build_lobby_panel() -> void:
 	left.add_child(spot_card)
 
 	var spot_row := HBoxContainer.new()
-	spot_row.add_theme_constant_override("separation", 14)
+	spot_row.add_theme_constant_override("separation", 12)
 	spot_card.add_child(spot_row)
 
-	_spot_portrait.custom_minimum_size = Vector2(76, 76)
+	_spot_portrait.custom_minimum_size = Vector2(68, 68)
 	spot_row.add_child(_spot_portrait)
 
 	var spot_info := VBoxContainer.new()
@@ -285,9 +291,10 @@ func _build_lobby_panel() -> void:
 	var spot_top := HBoxContainer.new()
 	spot_top.add_theme_constant_override("separation", 8)
 	spot_info.add_child(spot_top)
-	_spot_name_lbl = _make_lbl("FALCON", 18, CYAN)
+	_spot_name_lbl = _make_lbl("FALCON", 17, CYAN, HORIZONTAL_ALIGNMENT_LEFT, true)
 	spot_top.add_child(_spot_name_lbl)
-	_spot_title_lbl = _make_lbl("Águia Tática", 12, MUTED)
+	_spot_title_lbl = _make_lbl("Águia Tática", 11, MUTED, HORIZONTAL_ALIGNMENT_LEFT, true)
+	_spot_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spot_top.add_child(_spot_title_lbl)
 
 	var name_row := HBoxContainer.new()
@@ -297,7 +304,7 @@ func _build_lobby_panel() -> void:
 
 	_name_input.max_length = 18
 	_name_input.placeholder_text = "CALLSIGN DO PILOTO"
-	_name_input.custom_minimum_size = Vector2(220, 30)
+	_name_input.custom_minimum_size = Vector2(180, 28)
 	_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var le_style := _make_box_style(Color("0b1721"), Color("3b5769"), 1, 6)
 	le_style.content_margin_top = 4
@@ -323,8 +330,8 @@ func _build_lobby_panel() -> void:
 
 	var av_grid := GridContainer.new()
 	av_grid.columns = 3
-	av_grid.add_theme_constant_override("h_separation", 8)
-	av_grid.add_theme_constant_override("v_separation", 8)
+	av_grid.add_theme_constant_override("h_separation", 6)
+	av_grid.add_theme_constant_override("v_separation", 6)
 	left.add_child(av_grid)
 
 	for av in GameAvatars.get_all():
@@ -333,7 +340,7 @@ func _build_lobby_panel() -> void:
 		var card_btn := Button.new()
 		card_btn.focus_mode = Control.FOCUS_NONE
 		card_btn.mouse_filter = Control.MOUSE_FILTER_STOP
-		card_btn.custom_minimum_size = Vector2(164, 52)
+		card_btn.custom_minimum_size = Vector2(148, 46)
 		_style_btn(card_btn, BG_CARD, Color("2e4a5d"), INK, 11, 1)
 		card_btn.pressed.connect(func() -> void:
 			avatar_selected.emit(av_id)
@@ -342,20 +349,20 @@ func _build_lobby_panel() -> void:
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		row.add_theme_constant_override("separation", 8)
+		row.add_theme_constant_override("separation", 6)
 		var pad := MarginContainer.new()
 		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		pad.add_theme_constant_override("margin_left", 8)
-		pad.add_theme_constant_override("margin_right", 8)
-		pad.add_theme_constant_override("margin_top", 6)
-		pad.add_theme_constant_override("margin_bottom", 6)
+		pad.add_theme_constant_override("margin_left", 6)
+		pad.add_theme_constant_override("margin_right", 6)
+		pad.add_theme_constant_override("margin_top", 4)
+		pad.add_theme_constant_override("margin_bottom", 4)
 		pad.add_child(row)
 		card_btn.add_child(pad)
 
 		var p := AvatarPortrait.new()
 		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		p.custom_minimum_size = Vector2(44, 44)
+		p.custom_minimum_size = Vector2(38, 38)
 		p.set_avatar(av_id, false)
 		row.add_child(p)
 
@@ -365,9 +372,9 @@ func _build_lobby_panel() -> void:
 		txt_col.alignment = BoxContainer.ALIGNMENT_CENTER
 		txt_col.add_theme_constant_override("separation", 1)
 		row.add_child(txt_col)
-		var l_name := _make_lbl(str(av["name"]), 12, av_accent)
+		var l_name := _make_lbl(str(av["name"]), 11, av_accent, HORIZONTAL_ALIGNMENT_LEFT, true)
 		l_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var l_title := _make_lbl(str(av["title"]), 10, MUTED)
+		var l_title := _make_lbl(str(av["title"]), 9, MUTED, HORIZONTAL_ALIGNMENT_LEFT, true)
 		l_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		txt_col.add_child(l_name)
 		txt_col.add_child(l_title)
@@ -389,7 +396,7 @@ func _build_lobby_panel() -> void:
 		{"id": "FARM", "label": "FAZENDA"},
 	]:
 		var w_id := str(w_def["id"])
-		var b_wd := _make_btn(str(w_def["label"]), Vector2(106, 26), BG_CARD, Color("324b5c"), INK, 10)
+		var b_wd := _make_btn(str(w_def["label"]), Vector2(96, 26), BG_CARD, Color("324b5c"), INK, 10)
 		b_wd.pressed.connect(func() -> void:
 			_selected_world_id = w_id
 			world_selected.emit(w_id)
@@ -397,12 +404,12 @@ func _build_lobby_panel() -> void:
 		world_row.add_child(b_wd)
 		_world_btns[w_id] = b_wd
 
-	_world_hint_lbl = _make_lbl("LEGACY • Campo experimental com torre 14m, cabos e árvores", 10, CYAN)
+	_world_hint_lbl = _make_lbl("LEGACY • Campo experimental com torre 14m, cabos e árvores", 10, CYAN, HORIZONTAL_ALIGNMENT_LEFT, true)
 	left.add_child(_world_hint_lbl)
 
 	# Time presets
 	var time_row := HBoxContainer.new()
-	time_row.add_theme_constant_override("separation", 8)
+	time_row.add_theme_constant_override("separation", 6)
 	left.add_child(time_row)
 	var l_time_hdr := _make_lbl("TEMPO:", 11, MUTED)
 	time_row.add_child(l_time_hdr)
@@ -414,7 +421,7 @@ func _build_lobby_panel() -> void:
 	]
 	for pr in presets:
 		var sec := int(pr["sec"])
-		var b_t := _make_btn(str(pr["label"]), Vector2(130, 30), BG_CARD, Color("324b5c"), INK, 11)
+		var b_t := _make_btn(str(pr["label"]), Vector2(118, 28), BG_CARD, Color("324b5c"), INK, 10)
 		b_t.pressed.connect(func() -> void:
 			_selected_limit_s = float(sec)
 			time_limit_selected.emit(float(sec))
@@ -424,7 +431,7 @@ func _build_lobby_panel() -> void:
 
 	# Wind profile presets
 	var wind_row := HBoxContainer.new()
-	wind_row.add_theme_constant_override("separation", 6)
+	wind_row.add_theme_constant_override("separation", 5)
 	left.add_child(wind_row)
 	var l_wind_hdr := _make_lbl("VENTO:", 11, MUTED)
 	wind_row.add_child(l_wind_hdr)
@@ -437,7 +444,7 @@ func _build_lobby_panel() -> void:
 		{"id": "ALEATORIO", "label": "ALEATÓRIO"},
 	]:
 		var wp_id := str(wp_def["id"])
-		var b_w := _make_btn(str(wp_def["label"]), Vector2(82, 26), BG_CARD, Color("324b5c"), INK, 10)
+		var b_w := _make_btn(str(wp_def["label"]), Vector2(74, 26), BG_CARD, Color("324b5c"), INK, 10)
 		b_w.pressed.connect(func() -> void:
 			wind_profile_selected.emit(wp_id)
 		)
@@ -446,7 +453,7 @@ func _build_lobby_panel() -> void:
 
 	# Gust presets
 	var gust_row := HBoxContainer.new()
-	gust_row.add_theme_constant_override("separation", 6)
+	gust_row.add_theme_constant_override("separation", 5)
 	left.add_child(gust_row)
 	var l_gust_hdr := _make_lbl("RAJADAS:", 11, MUTED)
 	gust_row.add_child(l_gust_hdr)
@@ -458,7 +465,7 @@ func _build_lobby_panel() -> void:
 		{"id": 3, "label": "ALEATÓRIAS"},
 	]:
 		var gm_id := int(gm_def["id"])
-		var b_g := _make_btn(str(gm_def["label"]), Vector2(100, 26), BG_CARD, Color("324b5c"), INK, 10)
+		var b_g := _make_btn(str(gm_def["label"]), Vector2(90, 26), BG_CARD, Color("324b5c"), INK, 10)
 		b_g.pressed.connect(func() -> void:
 			gust_mode_selected.emit(gm_id)
 		)
@@ -466,7 +473,7 @@ func _build_lobby_panel() -> void:
 		_gust_btns[gm_id] = b_g
 
 	# Primary PLAY button
-	_btn_play = _make_btn("▶  JOGAR COM FALCON", Vector2(0, 44), Color("0e3a2f"), GREEN, Color.WHITE, 16)
+	_btn_play = _make_btn("▶  JOGAR COM FALCON", Vector2(0, 40), Color("0e3a2f"), GREEN, Color.WHITE, 15)
 	_btn_play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_play.pressed.connect(func() -> void:
 		blur_text_input()
@@ -499,7 +506,7 @@ func _build_lobby_panel() -> void:
 	_lobby_hall_list.add_theme_constant_override("separation", 4)
 	right_col.add_child(_lobby_hall_list)
 
-	_lobby_stats_lbl = _make_lbl("PARTIDAS: 0  •  SEU RECORDE: 0 PTS", 11, CYAN)
+	_lobby_stats_lbl = _make_lbl("PARTIDAS: 0  •  SEU RECORDE: 0 PTS", 11, CYAN, HORIZONTAL_ALIGNMENT_LEFT, true)
 	right_col.add_child(_lobby_stats_lbl)
 
 	# Multiplayer Room Box (N Players)
@@ -514,7 +521,7 @@ func _build_lobby_panel() -> void:
 	var mp_hdr := HBoxContainer.new()
 	mp_hdr.add_theme_constant_override("separation", 6)
 	mp_col.add_child(mp_hdr)
-	var mp_title := _make_lbl("🌐 SALA MULTIPLAYER (N PLAYERS)", 11, CYAN)
+	var mp_title := _make_lbl("🌐 SALA MULTIPLAYER (N PLAYERS)", 11, CYAN, HORIZONTAL_ALIGNMENT_LEFT, true)
 	mp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mp_hdr.add_child(mp_title)
 	_mp_code_badge = _make_lbl("SOLO", 11, GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -532,7 +539,7 @@ func _build_lobby_panel() -> void:
 	srv_row.add_child(_make_lbl("HOST:", 10, MUTED))
 	_mp_server_input.text = "http://127.0.0.1:8796"
 	_mp_server_input.placeholder_text = "http://IP:8796"
-	_mp_server_input.custom_minimum_size = Vector2(160, 26)
+	_mp_server_input.custom_minimum_size = Vector2(100, 26)
 	_mp_server_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mp_server_input.add_theme_stylebox_override("normal", mp_le_style)
 	_mp_server_input.add_theme_stylebox_override("focus", mp_le_focus)
@@ -540,14 +547,14 @@ func _build_lobby_panel() -> void:
 	_mp_server_input.add_theme_font_size_override("font_size", 11)
 	srv_row.add_child(_mp_server_input)
 
-	_btn_mp_create = _make_btn("CRIAR SALA", Vector2(88, 26), Color("0e3a2f"), GREEN, GREEN, 10)
+	_btn_mp_create = _make_btn("CRIAR SALA", Vector2(80, 26), Color("0e3a2f"), GREEN, GREEN, 10)
 	_btn_mp_create.pressed.connect(func() -> void:
 		blur_text_input()
 		mp_create_room_requested.emit(_mp_server_input.text)
 	)
 	srv_row.add_child(_btn_mp_create)
 
-	_btn_mp_copy = _make_btn("COPIAR", Vector2(62, 26), Color("162736"), GOLD, GOLD, 10)
+	_btn_mp_copy = _make_btn("COPIAR", Vector2(54, 26), Color("162736"), GOLD, GOLD, 10)
 	_btn_mp_copy.visible = false
 	_btn_mp_copy.pressed.connect(func() -> void:
 		var mp_snap: Dictionary = _last_snap.get("mp", {})
@@ -562,7 +569,7 @@ func _build_lobby_panel() -> void:
 	mp_col.add_child(join_row)
 	_mp_code_input.max_length = 8
 	_mp_code_input.placeholder_text = "CÓDIGO (EX: ABC123)"
-	_mp_code_input.custom_minimum_size = Vector2(140, 26)
+	_mp_code_input.custom_minimum_size = Vector2(92, 26)
 	_mp_code_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mp_code_input.add_theme_stylebox_override("normal", mp_le_style)
 	_mp_code_input.add_theme_stylebox_override("focus", mp_le_focus)
@@ -574,58 +581,60 @@ func _build_lobby_panel() -> void:
 	)
 	join_row.add_child(_mp_code_input)
 
-	_btn_mp_join = _make_btn("ENTRAR", Vector2(72, 26), Color("112e3d"), CYAN, CYAN, 10)
+	_btn_mp_join = _make_btn("ENTRAR", Vector2(60, 26), Color("112e3d"), CYAN, CYAN, 10)
 	_btn_mp_join.pressed.connect(func() -> void:
 		blur_text_input()
 		mp_join_room_requested.emit(_mp_server_input.text, _mp_code_input.text)
 	)
 	join_row.add_child(_btn_mp_join)
 
-	_btn_mp_leave = _make_btn("SAIR SALA", Vector2(76, 26), Color("36181f"), RED, RED, 10)
+	_btn_mp_leave = _make_btn("SAIR SALA", Vector2(66, 26), Color("36181f"), RED, RED, 10)
 	_btn_mp_leave.visible = false
 	_btn_mp_leave.pressed.connect(func() -> void:
 		mp_leave_room_requested.emit()
 	)
 	join_row.add_child(_btn_mp_leave)
 
-	_mp_status_lbl = _make_lbl("SOLO • Crie ou entre com um código", 10, MUTED)
+	_mp_status_lbl = _make_lbl("SOLO • Crie ou entre com um código", 10, MUTED, HORIZONTAL_ALIGNMENT_LEFT, true)
 	mp_col.add_child(_mp_status_lbl)
 
 	# Footer
 	var ftr := HBoxContainer.new()
-	ftr.add_theme_constant_override("separation", 10)
+	ftr.alignment = BoxContainer.ALIGNMENT_END
+	ftr.add_theme_constant_override("separation", 8)
 	root.add_child(ftr)
-	_lobby_tip_lbl = _make_lbl("Escolha um Mundo para treinar ou jogar!", 11, MUTED)
-	_lobby_tip_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ftr.add_child(_lobby_tip_lbl)
 
-	_btn_train = _make_btn("🎓 TREINAR NESTE MUNDO", Vector2(174, 32), Color("112e3d"), CYAN, CYAN, 11)
+	_btn_train = _make_btn("🎓 TREINAR NESTE MUNDO", Vector2(156, 30), Color("112e3d"), CYAN, CYAN, 11)
 	_btn_train.pressed.connect(func() -> void:
 		blur_text_input()
 		train_in_world_requested.emit(_selected_world_id)
 	)
 	ftr.add_child(_btn_train)
 
-	_btn_continue = _make_btn("CONTINUAR VOO", Vector2(138, 32), Color("123244"), CYAN, CYAN, 12)
+	_btn_continue = _make_btn("CONTINUAR VOO", Vector2(126, 30), Color("123244"), CYAN, CYAN, 11)
 	_btn_continue.visible = false
 	_btn_continue.pressed.connect(func() -> void:
 		resume_requested.emit()
 	)
 	ftr.add_child(_btn_continue)
 
-	_btn_exit = _make_btn("SAIR DO MODO GAME", Vector2(154, 32), Color("36181f"), RED, RED, 11)
+	_btn_exit = _make_btn("SAIR DO MODO GAME", Vector2(142, 30), Color("36181f"), RED, RED, 11)
 	_btn_exit.pressed.connect(func() -> void:
 		exit_game_requested.emit()
 	)
 	ftr.add_child(_btn_exit)
 
+	_lobby_tip_lbl = _make_lbl("Escolha um Mundo para treinar ou jogar!", 11, MUTED, HORIZONTAL_ALIGNMENT_CENTER, true)
+	root.add_child(_lobby_tip_lbl)
+
 func _build_hall_panel() -> void:
 	_hall_panel.add_theme_stylebox_override("panel", _make_box_style(BG_PANEL, GOLD, 2, 14))
 	_hall_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_hall_panel.clip_contents = true
 	add_child(_hall_panel)
 
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 10)
+	root.add_theme_constant_override("separation", 8)
 	_hall_panel.add_child(root)
 
 	var hdr := HBoxContainer.new()
@@ -633,8 +642,8 @@ func _build_hall_panel() -> void:
 	var title_box := VBoxContainer.new()
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(title_box)
-	title_box.add_child(_make_lbl("🏆 HALL DE PONTUAÇÃO — TOP 10 PILOTOS", 20, GOLD))
-	title_box.add_child(_make_lbl("CIRCUITO 3D FLIGHT LAB  •  RANKING PERSISTENTE LOCAL", 11, MUTED))
+	title_box.add_child(_make_lbl("🏆 HALL DE PONTUAÇÃO — TOP 10 PILOTOS", 20, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true))
+	title_box.add_child(_make_lbl("CIRCUITO 3D FLIGHT LAB  •  RANKING PERSISTENTE LOCAL", 11, MUTED, HORIZONTAL_ALIGNMENT_LEFT, true))
 
 	var btn_back_top := _make_btn("✕ FECHAR", Vector2(96, 30), Color("162736"), Color("4b697b"), INK, 11)
 	btn_back_top.pressed.connect(func() -> void:
@@ -647,11 +656,13 @@ func _build_hall_panel() -> void:
 	th.add_theme_constant_override("separation", 8)
 	root.add_child(th)
 	for col_def in [
-		["POS", 42], ["AVATAR", 46], ["PILOTO", 180], ["MUNDO", 74], ["MEDALHA", 98],
+		["POS", 42], ["AVATAR", 46], ["PILOTO", 130], ["MUNDO", 74], ["MEDALHA", 98],
 		["OBJ.", 62], ["FOTOS", 56], ["TEMPO", 74], ["PONTOS", 96],
 	]:
 		var l := _make_lbl(str(col_def[0]), 11, MUTED)
 		l.custom_minimum_size = Vector2(float(col_def[1]), 20)
+		if str(col_def[0]) == "PILOTO":
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		th.add_child(l)
 
 	var list_panel := PanelContainer.new()
@@ -666,76 +677,83 @@ func _build_hall_panel() -> void:
 	ftr.add_theme_constant_override("separation", 10)
 	root.add_child(ftr)
 
-	_btn_reset_hall = _make_btn("RESTAURAR PLACAR", Vector2(160, 34), Color("331920"), RED, RED, 11)
+	_btn_reset_hall = _make_btn("RESTAURAR PLACAR", Vector2(150, 32), Color("331920"), RED, RED, 11)
 	_btn_reset_hall.pressed.connect(_on_reset_hall_pressed)
 	ftr.add_child(_btn_reset_hall)
 
-	_hall_rc_lbl = _make_lbl("RC 2: Foto / Dial R → Jogar  •  Dial R ← Voltar", 11, CYAN)
-	_hall_rc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ftr.add_child(_hall_rc_lbl)
+	var hall_spacer := Control.new()
+	hall_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ftr.add_child(hall_spacer)
 
-	var btn_back := _make_btn("← VOLTAR", Vector2(126, 34), Color("162736"), CYAN, CYAN, 12)
+	var btn_back := _make_btn("← VOLTAR", Vector2(120, 32), Color("162736"), CYAN, CYAN, 12)
 	btn_back.pressed.connect(func() -> void:
 		close_hall()
 	)
 	ftr.add_child(btn_back)
 
-	_btn_hall_play = _make_btn("▶ JOGAR AGORA", Vector2(170, 34), Color("0e3a2f"), GREEN, Color.WHITE, 13)
+	_btn_hall_play = _make_btn("▶ JOGAR AGORA", Vector2(162, 32), Color("0e3a2f"), GREEN, Color.WHITE, 13)
 	_btn_hall_play.pressed.connect(func() -> void:
 		showing_hall = false
 		play_requested.emit(_selected_limit_s)
 	)
 	ftr.add_child(_btn_hall_play)
 
+	_hall_rc_lbl = _make_lbl("RC 2: Foto / Dial R → Jogar  •  Dial R ← Voltar  •  2 Dials / C2: Criar Sala", 11, CYAN, HORIZONTAL_ALIGNMENT_CENTER, true)
+	root.add_child(_hall_rc_lbl)
+
 func _build_results_panel() -> void:
 	_results_panel.add_theme_stylebox_override("panel", _make_box_style(BG_PANEL, GOLD, 2, 14))
 	_results_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_results_panel.clip_contents = true
 	add_child(_results_panel)
 
 	var root := VBoxContainer.new()
-	root.add_theme_constant_override("separation", 12)
+	root.add_theme_constant_override("separation", 10)
 	_results_panel.add_child(root)
 
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 12)
 	root.add_child(hdr)
-	_res_banner_lbl = _make_lbl("★ MISSÃO CONCLUÍDA! ★", 22, GOLD)
+	_res_banner_lbl = _make_lbl("★ MISSÃO CONCLUÍDA! ★", 22, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true)
 	_res_banner_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(_res_banner_lbl)
-	_res_badge_lbl = _make_lbl("", 13, GREEN, HORIZONTAL_ALIGNMENT_RIGHT)
+	_res_badge_lbl = _make_lbl("", 12, GREEN, HORIZONTAL_ALIGNMENT_RIGHT, true)
+	_res_badge_lbl.custom_minimum_size = Vector2(210, 0)
 	hdr.add_child(_res_badge_lbl)
 
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 16)
+	body.add_theme_constant_override("separation", 14)
 	root.add_child(body)
 
 	# Left breakdown
 	var left_card := PanelContainer.new()
-	left_card.custom_minimum_size = Vector2(440, 0)
+	left_card.custom_minimum_size = Vector2(360, 0)
+	left_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_card.size_flags_stretch_ratio = 0.95
 	left_card.add_theme_stylebox_override("panel", _make_box_style(BG_CARD, Color("2b485c"), 1, 10))
 	body.add_child(left_card)
 
 	var left_col := VBoxContainer.new()
-	left_col.add_theme_constant_override("separation", 10)
+	left_col.add_theme_constant_override("separation", 8)
 	left_card.add_child(left_col)
 
 	var pilot_row := HBoxContainer.new()
 	pilot_row.add_theme_constant_override("separation", 12)
 	left_col.add_child(pilot_row)
 
-	_res_portrait.custom_minimum_size = Vector2(68, 68)
+	_res_portrait.custom_minimum_size = Vector2(64, 64)
 	pilot_row.add_child(_res_portrait)
 
 	var p_info := VBoxContainer.new()
 	p_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pilot_row.add_child(p_info)
-	_res_pilot_lbl = _make_lbl("FALCON", 16, INK)
+	_res_pilot_lbl = _make_lbl("FALCON", 15, INK, HORIZONTAL_ALIGNMENT_LEFT, true)
 	p_info.add_child(_res_pilot_lbl)
 
 	_res_medal_box.add_theme_stylebox_override("panel", _make_box_style(Color("2b2009"), GOLD, 1, 8))
 	p_info.add_child(_res_medal_box)
-	_res_medal_lbl = _make_lbl("MEDALHA OURO", 13, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	_res_medal_lbl = _make_lbl("MEDALHA OURO", 13, GOLD, HORIZONTAL_ALIGNMENT_CENTER, true)
 	_res_medal_box.add_child(_res_medal_lbl)
 
 	_res_breakdown_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -745,49 +763,56 @@ func _build_results_panel() -> void:
 	# Right Hall preview
 	var right_card := PanelContainer.new()
 	right_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_card.size_flags_stretch_ratio = 1.05
 	right_card.add_theme_stylebox_override("panel", _make_box_style(BG_CARD, Color("2b485c"), 1, 10))
 	body.add_child(right_card)
 
 	var right_col := VBoxContainer.new()
 	right_col.add_theme_constant_override("separation", 8)
 	right_card.add_child(right_col)
-	right_col.add_child(_make_lbl("🏆 HALL DE PONTUAÇÃO — CLASSIFICAÇÃO", 13, GOLD))
+	right_col.add_child(_make_lbl("🏆 HALL DE PONTUAÇÃO — CLASSIFICAÇÃO", 13, GOLD, HORIZONTAL_ALIGNMENT_LEFT, true))
 	_res_hall_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_res_hall_list.add_theme_constant_override("separation", 5)
 	right_col.add_child(_res_hall_list)
 
 	# Actions
 	var act_row := HBoxContainer.new()
-	act_row.add_theme_constant_override("separation", 10)
+	act_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	act_row.add_theme_constant_override("separation", 8)
 	root.add_child(act_row)
 
-	_btn_retry = _make_btn("↻  JOGAR NOVAMENTE", Vector2(210, 40), Color("0e3a2f"), GREEN, Color.WHITE, 14)
+	_btn_retry = _make_btn("↻  JOGAR NOVAMENTE", Vector2(172, 38), Color("0e3a2f"), GREEN, Color.WHITE, 13)
 	_btn_retry.pressed.connect(func() -> void:
 		play_requested.emit(_selected_limit_s)
 	)
 	act_row.add_child(_btn_retry)
 
-	_btn_res_swap = _make_btn("👤 TROCAR AVATAR", Vector2(168, 40), Color("162736"), CYAN, CYAN, 12)
+	_btn_res_room = _make_btn("🌐 CRIAR SALA", Vector2(144, 38), Color("0e3a2f"), GREEN, GREEN, 11)
+	_btn_res_room.pressed.connect(func() -> void:
+		mp_create_room_requested.emit(_mp_server_input.text)
+	)
+	act_row.add_child(_btn_res_room)
+
+	_btn_res_swap = _make_btn("👤 TROCAR AVATAR", Vector2(144, 38), Color("162736"), CYAN, CYAN, 11)
 	_btn_res_swap.pressed.connect(func() -> void:
 		menu_toggled.emit()
 	)
 	act_row.add_child(_btn_res_swap)
 
-	_btn_res_hall = _make_btn("🏆 HALL COMPLETO", Vector2(158, 40), Color("1f2937"), GOLD, GOLD, 12)
+	_btn_res_hall = _make_btn("🏆 HALL COMPLETO", Vector2(136, 38), Color("1f2937"), GOLD, GOLD, 11)
 	_btn_res_hall.pressed.connect(func() -> void:
 		open_hall()
 	)
 	act_row.add_child(_btn_res_hall)
 
-	_res_rc_lbl = _make_lbl("RC 2: Stick ←→ escolhe · Dial R → confirma", 11, CYAN)
-	_res_rc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	act_row.add_child(_res_rc_lbl)
-
-	_btn_res_exit = _make_btn("SAIR DO MODO GAME", Vector2(154, 40), Color("36181f"), RED, RED, 11)
+	_btn_res_exit = _make_btn("SAIR DO MODO GAME", Vector2(134, 38), Color("36181f"), RED, RED, 11)
 	_btn_res_exit.pressed.connect(func() -> void:
 		exit_game_requested.emit()
 	)
 	act_row.add_child(_btn_res_exit)
+
+	_res_rc_lbl = _make_lbl("RC 2: Stick ←→ escolhe · Dial R → confirma · 2 Dials / C2: Criar Sala", 11, CYAN, HORIZONTAL_ALIGNMENT_CENTER, true)
+	root.add_child(_res_rc_lbl)
 
 func _build_hud_strip() -> void:
 	_hud_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -806,28 +831,28 @@ func _build_hud_strip() -> void:
 	)
 	_hud_strip.add_child(btn_hall)
 
+func _fit_panel(panel: PanelContainer, target_w: float, target_h: float, margin_x: float = 24.0, margin_y: float = 24.0) -> void:
+	var w := size.x
+	var h := size.y
+	var max_w := maxf(200.0, w - margin_x)
+	var max_h := maxf(200.0, h - margin_y)
+	var min_sz := panel.get_combined_minimum_size()
+	var pw := clampf(target_w, minf(min_sz.x, max_w), max_w)
+	var ph := clampf(target_h, minf(min_sz.y, max_h), max_h)
+	panel.position = Vector2(maxf(10.0, (w - pw) * 0.5), maxf(10.0, (h - ph) * 0.5))
+	panel.size = Vector2(pw, ph)
+
 func _layout() -> void:
 	var w := size.x
 	var h := size.y
 	if w < 800.0 or h < 450.0:
 		_hide_all_views()
 		return
-	var lw := minf(980.0, w - 36.0)
-	var lh := minf(648.0, h - 24.0)
-	_lobby_panel.position = Vector2((w - lw) * 0.5, (h - lh) * 0.5)
-	_lobby_panel.size = Vector2(lw, lh)
+	_fit_panel(_lobby_panel, minf(960.0, w - 24.0), minf(644.0, h - 20.0), 20.0, 20.0)
+	_fit_panel(_hall_panel, minf(920.0, w - 24.0), minf(560.0, h - 24.0), 24.0, 24.0)
+	_fit_panel(_results_panel, minf(920.0, w - 24.0), minf(540.0, h - 24.0), 24.0, 24.0)
 
-	var hw := minf(940.0, w - 40.0)
-	var hh := minf(560.0, h - 40.0)
-	_hall_panel.position = Vector2((w - hw) * 0.5, (h - hh) * 0.5)
-	_hall_panel.size = Vector2(hw, hh)
-
-	var rw := minf(940.0, w - 40.0)
-	var rh := minf(540.0, h - 40.0)
-	_results_panel.position = Vector2((w - rw) * 0.5, (h - rh) * 0.5)
-	_results_panel.size = Vector2(rw, rh)
-
-	_hud_strip.position = Vector2(w * 0.5 + 228.0, 62.0)
+	_hud_strip.position = Vector2(minf(w * 0.5 + 228.0, w - 220.0), 62.0)
 
 func _hide_all_views() -> void:
 	_backdrop.visible = false
@@ -950,7 +975,7 @@ func _apply_lobby_rc_delta(dx: int) -> void:
 			var cur_gm := int(g.get("gust_mode", 3))
 			gust_mode_selected.emit(posmod(cur_gm + dx, 4))
 		5:
-			_rc_lobby_action = posmod(_rc_lobby_action + dx, 4)
+			_rc_lobby_action = posmod(_rc_lobby_action + dx, 5)
 	_last_render_key = ""
 
 func _confirm_lobby_rc() -> void:
@@ -958,12 +983,18 @@ func _confirm_lobby_rc() -> void:
 	if _rc_lobby_row < 5:
 		play_requested.emit(_selected_limit_s)
 		return
+	var mp_in := bool(_last_snap.get("mp", {}).get("in_room", false))
 	match _rc_lobby_action:
 		0:
 			play_requested.emit(_selected_limit_s)
 		1:
-			train_in_world_requested.emit(_selected_world_id)
+			if mp_in:
+				mp_leave_room_requested.emit()
+			else:
+				mp_create_room_requested.emit(_mp_server_input.text)
 		2:
+			train_in_world_requested.emit(_selected_world_id)
+		3:
 			open_hall()
 		_:
 			exit_game_requested.emit()
@@ -973,8 +1004,10 @@ func _confirm_results_rc() -> void:
 		0:
 			play_requested.emit(_selected_limit_s)
 		1:
-			menu_toggled.emit()
+			mp_create_room_requested.emit(_mp_server_input.text)
 		2:
+			menu_toggled.emit()
+		3:
 			open_hall()
 		_:
 			exit_game_requested.emit()
@@ -1064,7 +1097,7 @@ func handle_rc2_nav(dt: float, axes: Vector4, dials: Vector2, rc_fresh: bool) ->
 				nav_moved.emit()
 	elif _results_panel.visible:
 		if step_dx != 0:
-			_rc_res_action = posmod(_rc_res_action + step_dx, 4)
+			_rc_res_action = posmod(_rc_res_action + step_dx, 5)
 			_last_render_key = ""
 			nav_moved.emit()
 
@@ -1143,7 +1176,7 @@ func _build_hall_row(rank: int, entry: Dictionary, is_highlighted: bool, compact
 	elif bool(entry.get("is_seed", false)):
 		pname += " [REF]"
 	var l_name := _make_lbl(pname, 12, GREEN if is_highlighted else INK)
-	l_name.custom_minimum_size = Vector2(110 if compact else 180, 0)
+	l_name.custom_minimum_size = Vector2(110 if compact else 130, 0)
 	l_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l_name.clip_text = true
 	h.add_child(l_name)
@@ -1338,24 +1371,28 @@ func update_state(snap: Dictionary) -> void:
 			_style_btn(gb, Color("123244") if active_g else BG_CARD, g_col if active_g else Color("324b5c"), g_col if active_g else MUTED, 10, 2 if active_g else 1)
 
 		_btn_play.text = "▶  JOGAR COM %s" % str(av["name"])
-		_style_btn(_btn_play, Color("0f3a30"), CYAN if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 0) else av_accent, Color.WHITE, 16, 3 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 0) else 2)
+		_style_btn(_btn_play, Color("0f3a30"), CYAN if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 0) else av_accent, Color.WHITE, 15, 3 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 0) else 2)
+		var hi_mp := (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 1)
+		_style_btn(_btn_mp_create, Color("0e3a2f"), AMBER if (hi_mp and not mp_in_room) else GREEN, GREEN, 10, 2 if (hi_mp and not mp_in_room) else 1)
+		_style_btn(_btn_mp_leave, Color("36181f"), AMBER if (hi_mp and mp_in_room) else RED, RED, 10, 2 if (hi_mp and mp_in_room) else 1)
 		_btn_continue.visible = started_flag and not finished_flag
-		_style_btn(_btn_train, Color("112e3d"), AMBER if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 1) else CYAN, CYAN, 11, 2 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 1) else 1)
-		_style_btn(_btn_exit, Color("36181f"), AMBER if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 3) else RED, RED, 11, 2 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 3) else 1)
+		_style_btn(_btn_train, Color("112e3d"), AMBER if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 2) else CYAN, CYAN, 11, 2 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 2) else 1)
+		_style_btn(_btn_exit, Color("36181f"), AMBER if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 4) else RED, RED, 11, 2 if (src_str == "RC2" and _rc_lobby_row == 5 and _rc_lobby_action == 4) else 1)
 
 		for r_idx in _lobby_row_lbls.keys():
 			var rl: Label = _lobby_row_lbls[r_idx]
 			rl.add_theme_color_override("font_color", AMBER if (src_str == "RC2" and int(r_idx) == _rc_lobby_row) else MUTED)
 		if src_str == "RC2":
 			var row_names := ["MUNDO", "AVATAR", "TEMPO", "VENTO", "RAJADAS", "AÇÃO"]
-			var act_names := ["INICIAR JOGO", "TREINAR AQUI", "VER HALL", "SAIR GAME"]
+			var mp_act_lbl := ("SAIR SALA (%s)" % mp_code) if mp_in_room else "CRIAR SALA"
+			var act_names := ["INICIAR JOGO", mp_act_lbl, "TREINAR AQUI", "VER HALL", "SAIR GAME"]
 			var sel_lbl: String = row_names[clampi(_rc_lobby_row, 0, row_names.size() - 1)]
 			if _rc_lobby_row == 5:
-				sel_lbl = "AÇÃO: " + act_names[_rc_lobby_action]
-			_lobby_tip_lbl.text = "RC 2 [%s] • Stick ↑↓ item · ←→ muda · Foto / Dial R → vai" % sel_lbl
+				sel_lbl = "AÇÃO: " + act_names[clampi(_rc_lobby_action, 0, act_names.size() - 1)]
+			_lobby_tip_lbl.text = "RC 2 [%s] • Stick ↑↓ item · ←→ muda · Foto / Dial R → vai · 2 Dials / C2: Sala" % sel_lbl
 			_lobby_tip_lbl.add_theme_color_override("font_color", CYAN)
 		else:
-			_lobby_tip_lbl.text = "Escolha um Mundo para treinar ou jogar!"
+			_lobby_tip_lbl.text = "Escolha um Mundo para treinar ou jogar! (F10: Criar Sala Online)"
 			_lobby_tip_lbl.add_theme_color_override("font_color", MUTED)
 
 		_populate_hall_list(_lobby_hall_list, entries, highlight_id, 4, true)
@@ -1420,9 +1457,21 @@ func update_state(snap: Dictionary) -> void:
 			_add_breakdown_row("PONTUAÇÃO TOTAL", "%d PTS" % sc, GOLD, 16)
 
 		_populate_hall_list(_res_hall_list, entries, highlight_id, 6, true)
-		_style_btn(_btn_retry, Color("0f3a30"), AMBER if (src_str == "RC2" and _rc_res_action == 0) else av_accent, Color.WHITE, 14, 3 if (src_str == "RC2" and _rc_res_action == 0) else 2)
-		_style_btn(_btn_res_swap, Color("162736"), AMBER if (src_str == "RC2" and _rc_res_action == 1) else CYAN, CYAN, 12, 2 if (src_str == "RC2" and _rc_res_action == 1) else 1)
-		_style_btn(_btn_res_hall, Color("1f2937"), AMBER if (src_str == "RC2" and _rc_res_action == 2) else GOLD, GOLD, 12, 2 if (src_str == "RC2" and _rc_res_action == 2) else 1)
-		_style_btn(_btn_res_exit, Color("36181f"), AMBER if (src_str == "RC2" and _rc_res_action == 3) else RED, RED, 11, 2 if (src_str == "RC2" and _rc_res_action == 3) else 1)
-		var res_names := ["JOGAR NOVAMENTE", "LOBBY / TROCAR", "HALL COMPLETO", "SAIR GAME"]
-		_res_rc_lbl.text = "RC 2 [%s] • Stick ←→ · Foto / Dial R → confirma · Dial R ← lobby" % res_names[_rc_res_action] if src_str == "RC2" else ""
+		_style_btn(_btn_retry, Color("0f3a30"), AMBER if (src_str == "RC2" and _rc_res_action == 0) else av_accent, Color.WHITE, 13, 3 if (src_str == "RC2" and _rc_res_action == 0) else 2)
+		if mp_in_room:
+			_btn_res_room.text = "🌐 SALA %s" % mp_code
+			_style_btn(_btn_res_room, Color("1a2210"), AMBER if (src_str == "RC2" and _rc_res_action == 1) else GOLD, GOLD, 11, 2 if (src_str == "RC2" and _rc_res_action == 1) else 1)
+		else:
+			_btn_res_room.text = "🌐 CRIAR SALA"
+			_style_btn(_btn_res_room, Color("0e3a2f"), AMBER if (src_str == "RC2" and _rc_res_action == 1) else GREEN, GREEN, 11, 2 if (src_str == "RC2" and _rc_res_action == 1) else 1)
+		_style_btn(_btn_res_swap, Color("162736"), AMBER if (src_str == "RC2" and _rc_res_action == 2) else CYAN, CYAN, 11, 2 if (src_str == "RC2" and _rc_res_action == 2) else 1)
+		_style_btn(_btn_res_hall, Color("1f2937"), AMBER if (src_str == "RC2" and _rc_res_action == 3) else GOLD, GOLD, 11, 2 if (src_str == "RC2" and _rc_res_action == 3) else 1)
+		_style_btn(_btn_res_exit, Color("36181f"), AMBER if (src_str == "RC2" and _rc_res_action == 4) else RED, RED, 11, 2 if (src_str == "RC2" and _rc_res_action == 4) else 1)
+		var res_room_lbl := ("SALA %s" % mp_code) if mp_in_room else "CRIAR SALA"
+		var res_names := ["JOGAR NOVAMENTE", res_room_lbl, "LOBBY / TROCAR", "HALL COMPLETO", "SAIR GAME"]
+		if src_str == "RC2":
+			_res_rc_lbl.text = "RC 2 [%s] • Stick ←→ · Foto / Dial R → vai · Dial R ← lobby · 2 Dials / C2: Sala" % res_names[clampi(_rc_res_action, 0, res_names.size() - 1)]
+		else:
+			_res_rc_lbl.text = "Enter: Jogar novamente  •  F4: Lobby  •  F5: Hall  •  F10: Criar Sala Online"
+
+	call_deferred("_layout")

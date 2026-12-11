@@ -30,6 +30,7 @@ const ITEMS := [
 	{"id": "toggle_apas", "title": "APAS", "auto_close": false},
 	{"id": "toggle_sound", "title": "SOM", "auto_close": false},
 	{"id": "reset_drone", "title": "REINICIAR", "auto_close": true},
+	{"id": "create_room", "title": "SALA ONLINE", "auto_close": true},
 ]
 
 var selected_idx: int = 0
@@ -142,6 +143,7 @@ func _build_ui() -> void:
 	_status_lbl.text = "Em voo: pairado automático ativo (Flight Pause)"
 	_status_lbl.add_theme_font_size_override("font_size", 11)
 	_status_lbl.add_theme_color_override("font_color", GREEN)
+	_status_lbl.clip_text = true
 	tbox.add_child(_status_lbl)
 
 	var close_btn := Button.new()
@@ -168,7 +170,7 @@ func _build_ui() -> void:
 		b.focus_mode = Control.FOCUS_NONE
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(150.0, 62.0)
+		b.custom_minimum_size = Vector2(148.0, 44.0)
 		b.pressed.connect(func() -> void:
 			selected_idx = idx
 			confirm_selected()
@@ -203,6 +205,8 @@ func _build_ui() -> void:
 	var footer := Label.new()
 	footer.text = "Stick Dir ou Dial L: navegar  •  Foto / Dial R →: confirmar  •  Dial R ←: fechar  •  2 Dials (0,45s): abrir/fechar"
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	footer.clip_text = true
+	footer.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", AMBER)
 	root.add_child(footer)
@@ -214,9 +218,11 @@ func _layout() -> void:
 	var h := size.y
 	if w < 100.0 or h < 100.0:
 		return
-	var pw := clampf(w - 40.0, 560.0, 720.0)
-	var ph := clampf(h - 40.0, 370.0, 420.0)
-	_panel.position = Vector2((w - pw) * 0.5, (h - ph) * 0.5)
+	var max_w := maxf(200.0, w - 24.0)
+	var max_h := maxf(200.0, h - 24.0)
+	var pw := minf(720.0, max_w)
+	var ph := minf(445.0, max_h)
+	_panel.position = Vector2(maxf(12.0, (w - pw) * 0.5), maxf(12.0, (h - ph) * 0.5))
 	_panel.size = Vector2(pw, ph)
 
 func _refresh_highlight() -> void:
@@ -307,6 +313,8 @@ func update_state(snap: Dictionary) -> void:
 	var apas_on := bool(snap.get("apas_enabled", true))
 	var muted := bool(snap.get("sound_muted", false))
 
+	var mp_info: Dictionary = snap.get("mp", {})
+	var mp_sub := ("SALA " + str(mp_info.get("room_code", ""))) if bool(mp_info.get("in_room", false)) else "CRIAR SALA"
 	var subs := [
 		"PARAR RTH" if rth_on else "RETORNAR",
 		"%.0fm, %.0fm" % [float(snap.get("drone_pos_xz", Vector2.ZERO).x), float(snap.get("drone_pos_xz", Vector2.ZERO).y)],
@@ -324,6 +332,7 @@ func update_state(snap: Dictionary) -> void:
 		"APAS ON" if apas_on else "APAS OFF",
 		"MUDO" if muted else "LIGADO",
 		"HOME PAD",
+		mp_sub,
 	]
 	for i in range(mini(subs.size(), _tile_subs.size())):
 		_tile_subs[i].text = str(subs[i])

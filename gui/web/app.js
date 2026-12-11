@@ -22,6 +22,7 @@
     ["toggle_camera_mode", "Alternar Modo Foto/Vídeo"],
     ["cycle_mode", "Alternar Modo (C/N/S)"],
     ["zoom_reset", "Resetar Zoom (1.0x)"],
+    ["create_room", "Criar Sala Multiplayer"],
   ];
 
   const STICK_MODE_META = {
