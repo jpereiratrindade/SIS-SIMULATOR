@@ -51,6 +51,8 @@ Opções úteis do `sis-simulator`:
 - `--scene CAMINHO.glb`: carrega um cenário GLB no Flight Lab
 - `--renderer gl_compatibility`: altera o renderer do Godot (padrão `forward_plus`)
 - `--toolbox NOME`: força execução da bridge no toolbox indicado (padrão `dji-rc2`)
+- `--host HOST`: endereço de bind dos serviços HTTP locais (use `--host 0.0.0.0` para expor Academy/Co-Pilot e salas multiplayer na rede local)
+- `-- --server=URL --room=COD --host-room --player=NOME`: repassa flags multiplayer diretamente ao Flight Lab (Godot)
 - `--stick-mode MODO`: mapeamento dos sticks (`mode1`, `mode2` padrão, ou `mode3`)
 - `--calibrate`: executa a calibração interativa do DJI RC 2
 - `--probe`: executa a sonda passiva segura para mapear botões físicos (C/N/S, Pause/RTH, C1/C2, Foto/REC)
@@ -109,8 +111,12 @@ O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a brid
 - **Dials físicos (dedicados a Gimbal e Zoom)**:
   - **Dial Esquerdo (`ABS_RY`)**: dedicado exclusivamente à inclinação do gimbal (`-90°` nadir até `+30°`, refletido na câmera FPV e no modelo 3D).
   - **Dial Direito (`ABS_RZ`)**: dedicado exclusivamente ao zoom da câmera (`1.0x` a `4.0x`).
-  - **Atalhos nos Dials e Menu Rápido OSD 100% sem mouse (`Flick` ativo por padrão)**: no DJI RC 2 (`RC331`), o pacote USB `06/01` entrega os 4 sticks e os 2 dials. Por padrão agora o modo **`Toque Rápido (Flick < 0,45s)`** já vem ativo nos Dials sem atrapalhar gimbal/zoom contínuos (`Dial L ←` Home/RTH · `Dial L →` Flight Pause · `Dial R ←` REC · `Dial R →` Foto). Além disso, **segurar os 2 Dials juntos nos extremos por `0,45 s`** abre o **Menu Rápido RC 2** (`F9` no teclado) com as 16 funções do simulador navegáveis direto pelo Stick Direito / Dials (entrando automaticamente em *hover/pause* em voo), e tanto o **Menu Rápido** quanto o **Lobby / Resultados / Hall do Modo Game** aceitam confirmação por **Foto / Shutter** (se mapeado via `--probe`) ou **`Dial R →`** sem encostar no mouse ou teclado.
-- **Controles na tela do Flight Lab e no Monitor Web**: botões clicáveis para **Foto**, **Filmagem (REC)**, **Modo Foto / Intervalo (`2s`/`5s`)**, **Home (RTH)**, **Set Home**, **Pause**, **Modo `C/N/S`**, **Mundo (`LEGACY` / `ARENA` / `PAMPA` / `FARM`)**, **Ambiente**, **Cenários**, **Vento**, **GNSS/ATTI** e **APAS**.
+  - **Atalhos nos Dials, Botão C2 e Menu Rápido OSD 100% sem mouse (`Flick` ativo por padrão)**: no DJI RC 2 (`RC331`), o pacote USB `06/01` entrega os 4 sticks e os 2 dials. Por padrão o modo **`Toque Rápido (Flick < 0,45s)`** já vem ativo nos Dials sem atrapalhar gimbal/zoom contínuos (`Dial L ←` Home/RTH · `Dial L →` Flight Pause · `Dial R ←` REC · `Dial R →` Foto). Além disso, **segurar os 2 Dials juntos nos extremos por `0,45 s`** abre o **Menu Rápido RC 2** (`F9` no teclado) com as **17** funções do simulador (incluindo **`SALA ONLINE`**) navegáveis direto pelo Stick Direito / Dials (entrando automaticamente em *hover/pause* em voo). Nos modais do Modo Game (**Lobby / Resultados / Hall**), **Foto / Shutter** ou **`Dial R →`** confirmam, **`CRIAR SALA` / `SALA <CÓDIGO>`** é acessível pelo Stick, e **2 Dials segurados** ou **`C2`** criam/anunciam a sala multiplayer diretamente (além da ação configurável `create_room` para `C1`, `C2` ou Dials no Monitor Web `:8795`).
+- **Controles na tela do Flight Lab, Monitor Web (`:8795`) e Co-Pilot (`:8796`)**: botões clicáveis para **Foto**, **Filmagem (REC)**, **Modo Foto / Intervalo (`2s`/`5s`)**, **Home (RTH)**, **Set Home**, **Pause**, **Modo `C/N/S`**, **Mundo (`LEGACY` / `ARENA` / `PAMPA` / `FARM`)**, **Ambiente**, **Cenários**, **GNSS/ATTI** e **APAS**, além de **sliders contínuos + entrada numérica manual** para **velocidade do vento (`0–25 m/s`)** e **bateria (`0–100%`)** tanto no Monitor Web quanto no Co-Pilot.
+- **Modo Game, Áudio e Vento Dinâmico**:
+  - **Anéis de checkpoint estáticos**: orientados na direção de passagem em todos os circuitos do Modo Game.
+  - **Áudio procedural integrado**: trilha sonora suave (*Retro-Flight Soft Arcade Lounge*) e efeitos sonoros polifônicos de motores, foto, checkpoint e alertas (`L` silencia áudio, `Shift+L` liga/desliga música e `F6` alterna saída HDMI/padrão).
+  - **Direção aleatória dinâmica do vento**: sempre que o vento estiver ativo (perfis `BRISA`, `MODERADO`, `FORTE`, `ALEATÓRIO` ou velocidade customizada), a direção do vento varia continuamente ao longo do voo.
 - **Seleção de Mundos (Treinamento e Modo Game)**:
   - **4 mundos integrados**: `LEGACY` (Campo experimental padrão), `ARENA` (Arena SISTER — circuito 3D), `PAMPA` (Bioma Pampa — monitoramento de rebanho bovino, açude e capões com repulsão ativa de copa) e `FARM` (Campo Experimental Agrícola — talhões, pivô, torre e linhas de inspeção).
   - Troque o mundo ao vivo pelo botão `MUNDO:` na tela de Voo Livre/Treinamento, pela tecla `F7`, pelo seletor de mundo do Lobby do Modo Game (`🎓 TREINAR NESTE MUNDO` ou `▶ INICIAR JOGO`), por `--world=<ID>` no `sis-simulator` ou pelo Portal Academy (`:8796`).
@@ -124,7 +130,26 @@ O `SIS-SIMULATOR` integra todas as operações do controle DJI RC 2 entre a brid
   - `C`: câmera (`EXTERNA / FPV / VLOS / ORBITAL`) · `G`: gimbal `0° / -90°` · `[` / `]`: inclinar gimbal · `-` / `=`: zoom
   - `F`: travar foco AF · `K`: tirar foto · `V`: iniciar/parar filmagem · `I`: alternar intervalo de foto (`Única / 2s / 5s`)
   - `N`: próximo cenário de desafio · `F7`: alternar mundo (`LEGACY / ARENA / PAMPA / FARM`) · `B`: vento (`0 / 4 / 8 / 12 m/s`) · `T`: alternar GNSS/ATTI · `O`: alternar APAS · `X`: simular perda de sinal O4
-  - `F2` / `F3`: acionar `C1` / `C2` · `F4`: Modo Game / Escolher Avatar · `F5`: Hall de Pontuação · `F6`: alternar saída de áudio (`HDMI` / sistema) · `F8`: Ambiente de operação · `F9`: Menu Rápido RC 2 · `L`: som mudo · `Shift+L`: música do Modo Game ON/OFF · `F1`: diagnóstico HUD · `R`: reiniciar
+  - `F2` / `F3`: acionar `C1` / `C2` · `F4`: Modo Game / Escolher Avatar · `F5`: Hall de Pontuação · `F6`: alternar saída de áudio (`HDMI` / sistema) · `F8`: Ambiente de operação · `F9`: Menu Rápido RC 2 · `F10`: criar/anunciar sala multiplayer · `L`: som mudo · `Shift+L`: música do Modo Game ON/OFF · `F1`: diagnóstico HUD · `R`: reiniciar
+
+## Multiplayer Online (N Players) e Co-Pilot
+
+O simulador suporta **N pilotos simultâneos** conectados ao mesmo servidor **Academy / Co-Pilot (`:8796`)** via desktop (Flight Lab) e interface web:
+
+- **Salas com código compartilhável (6 caracteres):**
+  - Crie uma sala pelo **Lobby / Resultados** do Flight Lab, pelo controle DJI RC 2 (**`2 Dials`** / **`C2`** nos modais ou **`SALA ONLINE`** no Menu Rápido), pela tecla **`F10`**, pelas flags `--host-room` / `--room=<CÓDIGO>` ou pela página **Co-Pilot** (`http://<HOST>:8796/copilot?room=<CÓDIGO>`).
+  - Ao criar a sala no jogo, o código é exibido na tela e copiado automaticamente para a área de transferência.
+- **Drones 3D remotos e trilhas separadas:** cada piloto recebe cor própria, aparece como drone 3D com rótulo de callsign no espaço aéreo e tem seu **trajeto colorido individual** desenhado no minimapa do Flight Lab e no mapa 2D do Co-Pilot.
+- **Controle por jogador no Co-Pilot:** na página `/copilot`, selecione **`TODOS`** ou um **jogador específico** na barra de pilotos da sala para ajustar individualmente **velocidade contínua do vento**, **bateria (%)**, GNSS/ATTI, APAS, pausa, retorno, mensagem no HUD, reset ou limpeza de rastro.
+- **Exemplo prático em rede local (LAN):**
+  - **Máquina Host (Jogador 1 + servidor da sala):**
+    ```sh
+    sis-simulator --host 0.0.0.0
+    ```
+  - **Máquina Convidada (Jogador 2 conectando pelo código `ABC123`):**
+    ```sh
+    sis-simulator --no-academy -- --server=http://<IP-DO-HOST>:8796 --room=ABC123 --player=Piloto2
+    ```
 - **Desafios operacionais do dia a dia**:
   - 6 cenários práticos: `Livre`, `Inspeção & Foto` (Torre 14 m e postes/cabos aéreos), `Vento Forte + RTH` (12 m/s + rajadas), `Falha GNSS (ATTI)` (sem freio automático + deriva), `Bateria Crítica` (Smart RTH regressivo e pouso automático <= 10%) e `VLOS Nose-In` (comandos espelhados + radar Home).
   - Obstáculos com colisão real, sensores de proximidade/freio **APAS** (desligados no modo `SPORT`) e alerta de obstáculo mais alto que a altitude de RTH.
