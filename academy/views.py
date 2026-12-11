@@ -907,21 +907,28 @@ def render_game(data, token, monitor_url):
     )
 
 
-def _copilot_btn(token, kind, label, value="", message="", btn_class="btn"):
+def _copilot_btn(token, kind, label, value="", message="", btn_class="btn", room_code=""):
     fields = hidden("kind", kind)
+    if room_code:
+        fields += hidden("room_code", room_code)
+    fields += '<input type="hidden" class="target-player-input" name="target_player_id" value="ALL">'
     if value != "":
         fields += hidden("value", value)
     if message != "":
         fields += hidden("message", message)
+    next_url = f"/copilot?room={room_code}" if room_code else "/copilot"
     return (
         '<form method="post" action="/action" class="copilot-ajax">'
-        f'{hidden("csrf", token)}{hidden("action", "copilot_cmd")}{hidden("next", "/copilot")}{fields}'
+        f'{hidden("csrf", token)}{hidden("action", "copilot_cmd")}{hidden("next", next_url)}{fields}'
         f'<button type="submit" class="{esc(btn_class)}">{esc(label)}</button>'
         "</form>"
     )
 
 
-def render_copilot(data, token, monitor_url):
+def render_copilot(data, token, monitor_url, active_room="", rooms_list=None):
+    room_code = str(active_room or "").strip().upper()
+    rooms_list = rooms_list if rooms_list is not None else []
+    next_url = f"/copilot?room={room_code}" if room_code else "/copilot"
     metrics = [
         ("Cenário", "scenario"),
         ("Modo voo", "mode"),
@@ -943,18 +950,67 @@ def render_copilot(data, token, monitor_url):
         for lbl, key in metrics
     )
 
+    world_opts = "".join(
+        f'<option value="{w}">{w}</option>'
+        for w in ("LEGACY", "ARENA", "PAMPA", "FARM")
+    )
+    room_pills = []
+    for rm in rooms_list:
+        rc = rm["room_code"]
+        cls = "btn primary" if rc == room_code else "btn"
+        room_pills.append(
+            f'<a class="{cls}" href="/copilot?room={esc(rc)}">{esc(rc)} · {esc(rm["world_id"])} ({int(rm["online_count"])}/{int(rm["player_count"])} online)</a>'
+        )
+    room_exists = any(rm["room_code"] == room_code for rm in rooms_list)
+    active_room_badge = (
+        (
+            f'<div class="room-code-banner">'
+            f'<span class="room-code-badge">CÓDIGO DA SALA: <strong id="active-room-code">{esc(room_code)}</strong></span>'
+            f'<button type="button" id="btn-copy-room-code" class="btn">Copiar código</button>'
+            f'<a class="btn" href="/copilot">Sair da sala (Geral)</a>'
+            f'</div>'
+            if room_exists
+            else f'<div class="room-code-banner"><span class="pill err">Sala {esc(room_code)} não encontrada</span><a class="btn" href="/copilot">Voltar ao Modo Geral</a></div>'
+        )
+        if room_code
+        else '<span class="pill">Modo Geral (sem sala)</span>'
+    )
+    rooms_card = (
+        '<section class="card">'
+        '<div class="card-head">'
+        '<h2>Salas Multiplayer (N Players)</h2>'
+        f'{active_room_badge}'
+        '</div>'
+        '<div class="grid-2">'
+        '<form method="post" action="/action" class="form-inline">'
+        f'{hidden("csrf", token)}{hidden("action", "create_room")}{hidden("next", "/copilot")}'
+        + text_field("room_name", "Nome da sala (opcional)", max_len=48, required=False, placeholder="Ex.: Arena Turma A")
+        + select_field("world_id", "Mundo", world_opts)
+        + '<button type="submit" class="btn primary">Criar sala</button>'
+        '</form>'
+        '<form method="get" action="/copilot" class="form-inline">'
+        + text_field("room", "Entrar com código da sala", max_len=10, placeholder="Ex.: ABC123")
+        + '<button type="submit" class="btn">Entrar na sala</button>'
+        '</form>'
+        '</div>'
+        + (f'<div class="action-row" style="margin-top:10px"><span class="muted" style="font-size:0.8rem">Salas ativas:</span>{"".join(room_pills)}</div>' if room_pills else '<p class="muted" style="margin:8px 0 0;font-size:0.8rem">Nenhuma sala criada ainda. Crie uma sala para gerar um código compartilhável.</p>')
+        + '</section>'
+    )
+
     top_status = (
         '<section class="card">'
         '<div class="card-head">'
         '<div class="action-row">'
         '<span id="copilot-status" class="pill warn">AGUARDANDO FLIGHT LAB</span>'
         '<span id="copilot-game-line" class="pill">Modo Game inativo no Flight Lab</span>'
+        '<span id="copilot-target-pill" class="pill accent">Controlando: TODOS</span>'
         "</div>"
         '<div class="action-row">'
         '<button type="button" id="copilot-audio-btn" class="btn">Som Co-Pilot: OFF</button>'
         f'<a class="btn" href="{esc(monitor_url)}" target="_blank" rel="noopener noreferrer">Monitor RC 2 ↗</a>'
         "</div>"
         "</div>"
+        '<div id="copilot-player-bar" class="action-row" style="margin-bottom:8px"></div>'
         '<p id="copilot-warnings" class="muted" style="margin:0">Sem alertas críticos ativos.</p>'
         "</section>"
     )
@@ -966,11 +1022,34 @@ def render_copilot(data, token, monitor_url):
         '<button type="button" class="btn" data-map-range="60">60m</button>'
         '<button type="button" class="btn primary" data-map-range="100">100m</button>'
         '<button type="button" class="btn" data-map-range="150">150m</button>'
-        + _copilot_btn(token, "clear_trail", "Limpar rastro", btn_class="btn warn")
+        + _copilot_btn(token, "clear_trail", "Limpar rastro", btn_class="btn warn", room_code=room_code)
         + "</div></div>"
-        '<canvas id="copilot-map" class="map-canvas" width="680" height="460"></canvas>'
-        '<p class="muted" style="margin:10px 0 0;font-size:0.8rem">Rastro azul em tempo real (~5 Hz). Torre 14m (vermelho), cabos 8,5m (tracejado âmbar), anéis 3D (quando Game ativo) e seta de proa do drone.</p>'
+        f'<canvas id="copilot-map" class="map-canvas" width="680" height="460" data-room-code="{esc(room_code)}"></canvas>'
+        '<p class="muted" style="margin:10px 0 0;font-size:0.8rem">Rastros individuais por cor em tempo real. Torre 14m (vermelho), cabos 8,5m (tracejado âmbar), anéis 3D estáticos e drones identificados por piloto.</p>'
         "</section>"
+    )
+
+    room_hidden = hidden("room_code", room_code) if room_code else ""
+    target_hidden = '<input type="hidden" class="target-player-input" name="target_player_id" value="ALL">'
+    wind_slider_form = (
+        '<form method="post" action="/action" class="copilot-ajax slider-row">'
+        f'{hidden("csrf", token)}{hidden("action", "copilot_cmd")}{hidden("next", next_url)}{hidden("kind", "wind_speed")}{room_hidden}{target_hidden}'
+        '<label class="slider-control"><span>Vento (m/s)</span>'
+        '<input type="range" id="cp-wind-range" min="0" max="25" step="0.5" value="4">'
+        '<input type="number" id="cp-wind-num" name="value" min="0" max="25" step="0.5" value="4">'
+        '</label>'
+        '<button type="submit" class="btn">Aplicar vento</button>'
+        '</form>'
+    )
+    bat_slider_form = (
+        '<form method="post" action="/action" class="copilot-ajax slider-row">'
+        f'{hidden("csrf", token)}{hidden("action", "copilot_cmd")}{hidden("next", next_url)}{hidden("kind", "battery")}{room_hidden}{target_hidden}'
+        '<label class="slider-control"><span>Bateria (%)</span>'
+        '<input type="range" id="cp-bat-range" min="0" max="100" step="1" value="100">'
+        '<input type="number" id="cp-bat-num" name="value" min="0" max="100" step="1" value="100">'
+        '</label>'
+        '<button type="submit" class="btn warn">Aplicar bateria</button>'
+        '</form>'
     )
 
     right_col = (
@@ -980,27 +1059,24 @@ def render_copilot(data, token, monitor_url):
         "</section>"
         '<section class="card"><h2>Console de intervenção do Co-Pilot</h2>'
         '<form method="post" action="/action" class="copilot-ajax" style="margin-bottom:10px">'
-        f'{hidden("csrf", token)}{hidden("action", "copilot_cmd")}{hidden("next", "/copilot")}{hidden("kind", "callout")}'
+        f'{hidden("csrf", token)}{hidden("action", "copilot_cmd")}{hidden("next", next_url)}{hidden("kind", "callout")}{room_hidden}{target_hidden}'
         '<div class="form-inline">'
         + text_field("message", "Aviso de rádio no HUD do piloto", max_len=120, placeholder="Ex.: Suba acima de 16m antes do RTH!")
         + '<button type="submit" class="btn primary">Enviar aviso</button>'
         "</div></form>"
         '<div class="action-row" style="margin-bottom:10px">'
-        + _copilot_btn(token, "callout", "Suba p/ 16m", message="Co-Pilot: Suba acima de 16m para RTH!")
-        + _copilot_btn(token, "callout", "Atenção Cabos", message="Co-Pilot: Atenção ao cabo aéreo à direita (8.5m)!")
-        + _copilot_btn(token, "callout", "Retornar Home", message="Co-Pilot: Retorne e pouse no Home Pad.")
+        + _copilot_btn(token, "callout", "Suba p/ 16m", message="Co-Pilot: Suba acima de 16m para RTH!", room_code=room_code)
+        + _copilot_btn(token, "callout", "Atenção Cabos", message="Co-Pilot: Atenção ao cabo aéreo à direita (8.5m)!", room_code=room_code)
+        + _copilot_btn(token, "callout", "Retornar Home", message="Co-Pilot: Retorne e pouse no Home Pad.", room_code=room_code)
         + "</div>"
-        '<p class="muted" style="margin:0 0 8px;font-size:0.8rem">Injetar desafios e comandos remotos:</p>'
+        '<p class="muted" style="margin:0 0 8px;font-size:0.8rem">Ajuste livre (barra ou digitação manual) para o piloto selecionado (direção do vento varia aleatoriamente quando ativo):</p>'
+        f'<div style="display:grid;gap:8px;margin-bottom:10px">{wind_slider_form}{bat_slider_form}</div>'
         '<div class="action-row">'
-        + _copilot_btn(token, "wind", "Vento Calmo", value="0")
-        + _copilot_btn(token, "wind", "Vento Forte 12m/s", value="3", btn_class="btn warn")
-        + _copilot_btn(token, "gnss", "Alternar GNSS/ATTI", btn_class="btn warn")
-        + _copilot_btn(token, "signal_loss", "Perda O4 (6s)", btn_class="btn danger")
-        + _copilot_btn(token, "battery", "Bateria 23%", value="23", btn_class="btn warn")
-        + _copilot_btn(token, "battery", "Bateria 100%", value="100")
-        + _copilot_btn(token, "rth", "Home (RTH)", btn_class="btn primary")
-        + _copilot_btn(token, "pause", "Flight Pause")
-        + _copilot_btn(token, "reset_drone", "Reset Drone", btn_class="btn danger")
+        + _copilot_btn(token, "gnss", "Alternar GNSS/ATTI", btn_class="btn warn", room_code=room_code)
+        + _copilot_btn(token, "signal_loss", "Perda O4 (6s)", btn_class="btn danger", room_code=room_code)
+        + _copilot_btn(token, "rth", "Home (RTH)", btn_class="btn primary", room_code=room_code)
+        + _copilot_btn(token, "pause", "Flight Pause", room_code=room_code)
+        + _copilot_btn(token, "reset_drone", "Reset Drone", btn_class="btn danger", room_code=room_code)
         + "</div></section>"
         '<section class="card"><h2>Log de eventos</h2>'
         '<ul id="copilot-events" class="event-log"><li>Aguardando eventos do simulador...</li></ul>'
@@ -1008,7 +1084,7 @@ def render_copilot(data, token, monitor_url):
         "</div>"
     )
 
-    return top_status + f'<div class="copilot-grid">{left_map}{right_col}</div>' + '<script src="/copilot.js" defer></script>'
+    return rooms_card + top_status + f'<div class="copilot-grid">{left_map}{right_col}</div>' + '<script src="/copilot.js" defer></script>'
 
 
 def render_worlds(data, token, monitor_url):

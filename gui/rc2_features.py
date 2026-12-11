@@ -303,6 +303,7 @@ class RC2FeatureController:
         self.scenario = "LIVRE"
         self.scenario_seq = 0
         self.wind_level = 0
+        self.wind_speed_ms = None
         self.wind_dir_deg = 45.0
         self.wind_seq = 0
         self.gnss_enabled = True
@@ -446,6 +447,7 @@ class RC2FeatureController:
             "photo_interval_s",
             "scenario",
             "wind_level",
+            "wind_speed_ms",
             "wind_dir_deg",
             "gnss_enabled",
             "apas_enabled",
@@ -543,6 +545,24 @@ class RC2FeatureController:
             if isinstance(wl, bool) or not isinstance(wl, int) or not 0 <= wl <= 3:
                 raise ValueError("wind_level must be an integer between 0 and 3")
             self.wind_level = wl
+            if "wind_speed_ms" not in payload:
+                self.wind_speed_ms = None
+            self.wind_seq += 1
+
+        if "wind_speed_ms" in payload:
+            ws = payload["wind_speed_ms"]
+            if isinstance(ws, bool) or not isinstance(ws, (int, float)) or not 0.0 <= float(ws) <= 25.0:
+                raise ValueError("wind_speed_ms must be between 0 and 25")
+            val_ws = round(float(ws), 1)
+            self.wind_speed_ms = val_ws
+            if val_ws <= 0.05:
+                self.wind_level = 0
+            elif val_ws <= 5.5:
+                self.wind_level = 1
+            elif val_ws <= 10.0:
+                self.wind_level = 2
+            else:
+                self.wind_level = 3
             self.wind_seq += 1
 
         if "wind_dir_deg" in payload:
@@ -574,8 +594,8 @@ class RC2FeatureController:
         if "battery_override_pct" in payload:
             bp = payload["battery_override_pct"]
             if bp is not None:
-                if isinstance(bp, bool) or not isinstance(bp, (int, float)) or not 5.0 <= float(bp) <= 100.0:
-                    raise ValueError("battery_override_pct must be between 5 and 100")
+                if isinstance(bp, bool) or not isinstance(bp, (int, float)) or not 0.0 <= float(bp) <= 100.0:
+                    raise ValueError("battery_override_pct must be between 0 and 100")
                 self.battery_override_pct = round(float(bp), 1)
                 self.battery_seq += 1
             else:
@@ -792,6 +812,7 @@ class RC2FeatureController:
             "scenario": self.scenario,
             "scenario_seq": self.scenario_seq,
             "wind_level": self.wind_level,
+            "wind_speed_ms": self.wind_speed_ms,
             "wind_dir_deg": self.wind_dir_deg,
             "wind_seq": self.wind_seq,
             "gnss_enabled": self.gnss_enabled,

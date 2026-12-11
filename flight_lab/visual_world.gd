@@ -230,6 +230,46 @@ func build_drone(body: Node3D) -> void:
 			led.emission = led.albedo_color
 			box(body, Vector3(0.028, 0.015, 0.028), p + Vector3(0, -0.045, 0), led)
 
+func build_remote_drone(parent: Node3D, accent_color: Color, label_text: String) -> Dictionary:
+	var root := Node3D.new()
+	parent.add_child(root)
+	var shell := material(Color("dbeafe"), 0.16, 0.42)
+	var trim := material(Color("334155"), 0.12, 0.55)
+	var blade := material(Color("1e293b"), 0.1, 0.6)
+	var accent := material(accent_color, 0.2, 0.3)
+	accent.emission_enabled = true
+	accent.emission = accent_color
+	accent.emission_energy_multiplier = 1.6
+	ellipsoid(root, Vector3(0, 0.015, 0), Vector3(0.245, 0.13, 0.39), shell)
+	ellipsoid(root, Vector3(0, -0.043, 0.015), Vector3(0.205, 0.075, 0.32), trim)
+	box(root, Vector3(0.08, 0.02, 0.24), Vector3(0, 0.075, -0.02), accent)
+	var peer_rotors: Array[Node3D] = []
+	for x in [-1, 1]:
+		for z in [-1, 1]:
+			var arm := box(root, Vector3(0.31, 0.046, 0.060), Vector3(x * 0.12, 0, z * 0.12), shell)
+			arm.rotation.y = -x * z * PI / 4.0
+			var p := Vector3(x * 0.24, 0.036, z * 0.24)
+			cylinder(root, 0.052, 0.07, p, trim)
+			var pivot := Node3D.new()
+			root.add_child(pivot)
+			pivot.position = p + Vector3(0, 0.045, 0)
+			peer_rotors.append(pivot)
+			cylinder(pivot, 0.029, 0.019, Vector3.ZERO, trim)
+			for sign_value in [-1, 1]:
+				var prop := ellipsoid(pivot, Vector3(sign_value * 0.065, 0, 0), Vector3(0.115, 0.008, 0.025), blade)
+				prop.rotation.y = sign_value * 0.10
+			box(root, Vector3(0.028, 0.015, 0.028), p + Vector3(0, -0.045, 0), accent)
+	var lbl := Label3D.new()
+	lbl.text = label_text
+	lbl.position = Vector3(0.0, 0.42, 0.0)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.pixel_size = 0.008
+	lbl.font_size = 42
+	lbl.outline_size = 8
+	lbl.modulate = accent_color
+	root.add_child(lbl)
+	return {"root": root, "rotors": peer_rotors, "label": lbl}
+
 func set_home_marker(pos: Vector3) -> void:
 	home_marker.position = Vector3(pos.x, 0.0, pos.z)
 

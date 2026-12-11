@@ -633,6 +633,27 @@ select {
   width: 68px;
 }
 
+.slider-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: #0d131b;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+.slider-field input[type="range"] {
+  width: 115px;
+  accent-color: var(--accent);
+}
+
+.slider-field input[type="number"] {
+  width: 64px;
+}
+
 .c-bindings-grid,
 .dial-bindings-grid {
   display: grid;

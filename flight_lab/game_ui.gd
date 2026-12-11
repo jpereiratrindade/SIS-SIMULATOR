@@ -20,6 +20,9 @@ signal music_toggled()
 signal sound_toggled()
 signal nav_moved()
 signal nav_back()
+signal mp_create_room_requested(server_url: String)
+signal mp_join_room_requested(server_url: String, room_code: String)
+signal mp_leave_room_requested()
 
 class AvatarPortrait extends Control:
 	var avatar_id: String = "falcon"
@@ -86,6 +89,14 @@ var _lobby_tip_lbl := Label.new()
 var _lobby_row_lbls: Dictionary = {}
 var _btn_lobby_music := Button.new()
 var _btn_lobby_sound := Button.new()
+var _mp_server_input := LineEdit.new()
+var _mp_code_input := LineEdit.new()
+var _mp_code_badge := Label.new()
+var _mp_status_lbl := Label.new()
+var _btn_mp_create := Button.new()
+var _btn_mp_copy := Button.new()
+var _btn_mp_join := Button.new()
+var _btn_mp_leave := Button.new()
 
 # Hall refs
 var _hall_rows_box := VBoxContainer.new()
@@ -475,7 +486,7 @@ func _build_lobby_panel() -> void:
 
 	var rh := HBoxContainer.new()
 	right_col.add_child(rh)
-	var rh_lbl := _make_lbl("🏆 HALL DE PONTUAÇÃO — TOP 6", 13, GOLD)
+	var rh_lbl := _make_lbl("🏆 HALL DE PONTUAÇÃO — TOP 4", 13, GOLD)
 	rh_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rh.add_child(rh_lbl)
 	var btn_top10 := _make_btn("VER TOP 10", Vector2(92, 24), Color("162736"), GOLD, GOLD, 10)
@@ -485,11 +496,100 @@ func _build_lobby_panel() -> void:
 	rh.add_child(btn_top10)
 
 	_lobby_hall_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_lobby_hall_list.add_theme_constant_override("separation", 5)
+	_lobby_hall_list.add_theme_constant_override("separation", 4)
 	right_col.add_child(_lobby_hall_list)
 
 	_lobby_stats_lbl = _make_lbl("PARTIDAS: 0  •  SEU RECORDE: 0 PTS", 11, CYAN)
 	right_col.add_child(_lobby_stats_lbl)
+
+	# Multiplayer Room Box (N Players)
+	var mp_box := PanelContainer.new()
+	mp_box.add_theme_stylebox_override("panel", _make_box_style(Color("091722"), Color("2e5066"), 1, 8))
+	right_col.add_child(mp_box)
+
+	var mp_col := VBoxContainer.new()
+	mp_col.add_theme_constant_override("separation", 5)
+	mp_box.add_child(mp_col)
+
+	var mp_hdr := HBoxContainer.new()
+	mp_hdr.add_theme_constant_override("separation", 6)
+	mp_col.add_child(mp_hdr)
+	var mp_title := _make_lbl("🌐 SALA MULTIPLAYER (N PLAYERS)", 11, CYAN)
+	mp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mp_hdr.add_child(mp_title)
+	_mp_code_badge = _make_lbl("SOLO", 11, GOLD, HORIZONTAL_ALIGNMENT_RIGHT)
+	mp_hdr.add_child(_mp_code_badge)
+
+	var mp_le_style := _make_box_style(Color("0b1721"), Color("3b5769"), 1, 6)
+	mp_le_style.content_margin_top = 3
+	mp_le_style.content_margin_bottom = 3
+	var mp_le_focus := mp_le_style.duplicate()
+	mp_le_focus.border_color = CYAN
+
+	var srv_row := HBoxContainer.new()
+	srv_row.add_theme_constant_override("separation", 6)
+	mp_col.add_child(srv_row)
+	srv_row.add_child(_make_lbl("HOST:", 10, MUTED))
+	_mp_server_input.text = "http://127.0.0.1:8796"
+	_mp_server_input.placeholder_text = "http://IP:8796"
+	_mp_server_input.custom_minimum_size = Vector2(160, 26)
+	_mp_server_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mp_server_input.add_theme_stylebox_override("normal", mp_le_style)
+	_mp_server_input.add_theme_stylebox_override("focus", mp_le_focus)
+	_mp_server_input.add_theme_color_override("font_color", INK)
+	_mp_server_input.add_theme_font_size_override("font_size", 11)
+	srv_row.add_child(_mp_server_input)
+
+	_btn_mp_create = _make_btn("CRIAR SALA", Vector2(88, 26), Color("0e3a2f"), GREEN, GREEN, 10)
+	_btn_mp_create.pressed.connect(func() -> void:
+		blur_text_input()
+		mp_create_room_requested.emit(_mp_server_input.text)
+	)
+	srv_row.add_child(_btn_mp_create)
+
+	_btn_mp_copy = _make_btn("COPIAR", Vector2(62, 26), Color("162736"), GOLD, GOLD, 10)
+	_btn_mp_copy.visible = false
+	_btn_mp_copy.pressed.connect(func() -> void:
+		var mp_snap: Dictionary = _last_snap.get("mp", {})
+		var c_str := str(mp_snap.get("room_code", ""))
+		if not c_str.is_empty():
+			DisplayServer.clipboard_set(c_str)
+	)
+	srv_row.add_child(_btn_mp_copy)
+
+	var join_row := HBoxContainer.new()
+	join_row.add_theme_constant_override("separation", 6)
+	mp_col.add_child(join_row)
+	_mp_code_input.max_length = 8
+	_mp_code_input.placeholder_text = "CÓDIGO (EX: ABC123)"
+	_mp_code_input.custom_minimum_size = Vector2(140, 26)
+	_mp_code_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mp_code_input.add_theme_stylebox_override("normal", mp_le_style)
+	_mp_code_input.add_theme_stylebox_override("focus", mp_le_focus)
+	_mp_code_input.add_theme_color_override("font_color", INK)
+	_mp_code_input.add_theme_font_size_override("font_size", 11)
+	_mp_code_input.text_submitted.connect(func(_txt: String) -> void:
+		blur_text_input()
+		mp_join_room_requested.emit(_mp_server_input.text, _mp_code_input.text)
+	)
+	join_row.add_child(_mp_code_input)
+
+	_btn_mp_join = _make_btn("ENTRAR", Vector2(72, 26), Color("112e3d"), CYAN, CYAN, 10)
+	_btn_mp_join.pressed.connect(func() -> void:
+		blur_text_input()
+		mp_join_room_requested.emit(_mp_server_input.text, _mp_code_input.text)
+	)
+	join_row.add_child(_btn_mp_join)
+
+	_btn_mp_leave = _make_btn("SAIR SALA", Vector2(76, 26), Color("36181f"), RED, RED, 10)
+	_btn_mp_leave.visible = false
+	_btn_mp_leave.pressed.connect(func() -> void:
+		mp_leave_room_requested.emit()
+	)
+	join_row.add_child(_btn_mp_leave)
+
+	_mp_status_lbl = _make_lbl("SOLO • Crie ou entre com um código", 10, MUTED)
+	mp_col.add_child(_mp_status_lbl)
 
 	# Footer
 	var ftr := HBoxContainer.new()
@@ -765,11 +865,15 @@ func is_modal_open() -> bool:
 	return false
 
 func is_text_editing() -> bool:
-	return _lobby_panel.visible and _name_input.has_focus()
+	return _lobby_panel.visible and (_name_input.has_focus() or _mp_server_input.has_focus() or _mp_code_input.has_focus())
 
 func blur_text_input() -> void:
 	if _name_input.has_focus():
 		_name_input.release_focus()
+	if _mp_server_input.has_focus():
+		_mp_server_input.release_focus()
+	if _mp_code_input.has_focus():
+		_mp_code_input.release_focus()
 
 func open_hall() -> void:
 	blur_text_input()
@@ -1140,9 +1244,14 @@ func update_state(snap: Dictionary) -> void:
 	var src_str := str(snap.get("source", "RC2"))
 	var snd_muted := bool(snap.get("sound_muted", false))
 	var mus_on := bool(snap.get("music_enabled", true))
+	var mp: Dictionary = snap.get("mp", {})
+	var mp_in_room := bool(mp.get("in_room", false))
+	var mp_code := str(mp.get("room_code", ""))
+	var mp_peers := int(mp.get("peer_count", 0))
+	var mp_status := str(mp.get("status_text", "SOLO"))
 
-	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d|%s|%d|%d|%d|%s|%s|%s" % [
-		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode, wid, _rc_lobby_row, _rc_lobby_action, _rc_res_action, src_str, str(snd_muted), str(mus_on)
+	var key := "%s|%s|%s|%d|%d|%d|%s|%s|%s|%s|%d|%s|%d|%d|%d|%s|%s|%s|%s|%s|%d|%s" % [
+		ph, str(showing_hall), av_id, int(limit_s), hall_rev, sc, out_str, str(started_flag), str(finished_flag), w_prof, g_mode, wid, _rc_lobby_row, _rc_lobby_action, _rc_res_action, src_str, str(snd_muted), str(mus_on), str(mp_in_room), mp_code, mp_peers, mp_status
 	]
 	if key == _last_render_key:
 		return
@@ -1152,6 +1261,24 @@ func update_state(snap: Dictionary) -> void:
 	_style_btn(_btn_lobby_music, Color("102a24") if mus_on else Color("17232e"), GREEN if mus_on else Color("3b5769"), GREEN if mus_on else MUTED, 11, 1)
 	_btn_lobby_sound.text = "🔊 SOM: OFF" if snd_muted else "🔊 SOM: ON"
 	_style_btn(_btn_lobby_sound, Color("36181f") if snd_muted else Color("102a24"), RED if snd_muted else GREEN, RED if snd_muted else GREEN, 11, 1)
+
+	if mp_in_room:
+		_mp_code_badge.text = "CÓDIGO: %s" % mp_code
+		_mp_code_badge.add_theme_color_override("font_color", GOLD)
+		_btn_mp_copy.visible = true
+		_btn_mp_leave.visible = true
+		_mp_status_lbl.text = "%s • Compartilhe o código %s" % [mp_status, mp_code]
+		_mp_status_lbl.add_theme_color_override("font_color", GREEN)
+	else:
+		_mp_code_badge.text = "SOLO"
+		_mp_code_badge.add_theme_color_override("font_color", MUTED)
+		_btn_mp_copy.visible = false
+		_btn_mp_leave.visible = false
+		_mp_status_lbl.text = mp_status if not mp_status.is_empty() and mp_status != "SOLO" else "SOLO • Crie ou entre com um código"
+		_mp_status_lbl.add_theme_color_override("font_color", AMBER if (not mp_status.is_empty() and mp_status != "SOLO") else MUTED)
+	var mp_srv := str(mp.get("server_url", ""))
+	if not mp_srv.is_empty() and not _mp_server_input.has_focus() and _mp_server_input.text != mp_srv:
+		_mp_server_input.text = mp_srv
 
 	var av := GameAvatars.get_by_id(av_id)
 	var av_accent: Color = av["accent"]
@@ -1231,7 +1358,7 @@ func update_state(snap: Dictionary) -> void:
 			_lobby_tip_lbl.text = "Escolha um Mundo para treinar ou jogar!"
 			_lobby_tip_lbl.add_theme_color_override("font_color", MUTED)
 
-		_populate_hall_list(_lobby_hall_list, entries, highlight_id, 6, true)
+		_populate_hall_list(_lobby_hall_list, entries, highlight_id, 4, true)
 		var prof: Dictionary = g.get("profile", {})
 		_lobby_stats_lbl.text = "PARTIDAS: %d  •  SEU RECORDE: %d PTS" % [
 			int(prof.get("runs_count", 0)),

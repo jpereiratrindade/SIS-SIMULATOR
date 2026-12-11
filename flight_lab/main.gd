@@ -16,6 +16,7 @@ const MissionRuntime = preload("res://mission_runtime.gd")
 const OperationEnv = preload("res://operation_env.gd")
 const EnvUI = preload("res://env_ui.gd")
 const RC2QuickMenu = preload("res://rc2_quick_menu.gd")
+const MultiplayerSync = preload("res://multiplayer_sync.gd")
 
 const MAX_ALT := 120.0
 const DEAD := 0.07
@@ -49,7 +50,10 @@ var mission_rt: MissionRuntime = MissionRuntime.new()
 var op_env: OperationEnv = OperationEnv.new()
 var env_ui: EnvUI = EnvUI.new()
 var rc2_menu: RC2QuickMenu = RC2QuickMenu.new()
+var mp: MultiplayerSync = MultiplayerSync.new()
 var _sun: DirectionalLight3D
+var _remote_drones_root := Node3D.new()
+var _remote_drones: Dictionary = {}
 
 var last_view := -1
 var orbit_angle := 0.0
@@ -131,6 +135,9 @@ var audio_out_pref := "hdmi"
 var _audio_arg_explicit := false
 var _cli_env_overrides: Dictionary = {}
 var _startup_world_arg := ""
+var _startup_mp_server := ""
+var _startup_mp_room := ""
+var _startup_mp_host := false
 var _window_focused := true
 var _focus_override := -1
 var _frame_time_ms := 16.6
@@ -147,6 +154,13 @@ func _ready() -> void:
 	add_child(world_loader)
 	add_child(onboard_cam)
 	add_child(mission_rt)
+	add_child(mp)
+	add_child(_remote_drones_root)
+	mp.room_joined.connect(_on_mp_room_joined)
+	mp.room_left.connect(_on_mp_room_left)
+	mp.room_error.connect(_on_mp_room_error)
+	mp.peers_updated.connect(_on_mp_peers_updated)
+	mp.copilot_received.connect(_apply_copilot_cmd)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -200,6 +214,12 @@ func _ready() -> void:
 			_toast(str(pres.get("reason", "Monitor recuperado para Monitor 1")))
 		sfx.configure_output(audio_out_pref)
 		sfx.set_music_enabled(op_env.music_enabled)
+		if not _startup_mp_server.is_empty():
+			mp.server_url = mp.normalize_url(_startup_mp_server)
+		if _startup_mp_host:
+			call_deferred("_on_mp_create_room", mp.server_url)
+		elif not _startup_mp_room.is_empty():
+			call_deferred("_on_mp_join_room", mp.server_url, _startup_mp_room)
 		if "--game" in OS.get_cmdline_user_args():
 			call_deferred("_enter_game_mode", false)
 
@@ -972,6 +992,14 @@ func _load_args() -> bool:
 			_cli_env_overrides["max_fps"] = clampi(fps_raw, 0, 240)
 		elif arg.begins_with("--quality="):
 			_cli_env_overrides["quality"] = arg.trim_prefix("--quality=").strip_edges().to_upper()
+		elif arg.begins_with("--server="):
+			_startup_mp_server = arg.trim_prefix("--server=").strip_edges()
+		elif arg.begins_with("--room="):
+			_startup_mp_room = arg.trim_prefix("--room=").strip_edges().to_upper()
+		elif arg == "--host-room":
+			_startup_mp_host = true
+		elif arg.begins_with("--player="):
+			game.set_player_name(arg.trim_prefix("--player=").strip_edges())
 
 	return true
 
@@ -1004,6 +1032,9 @@ func _build_hud() -> void:
 	game_ui.sound_toggled.connect(func() -> void: _execute_action("toggle_sound"))
 	game_ui.nav_moved.connect(func() -> void: sfx.play_event("ui_move"))
 	game_ui.nav_back.connect(func() -> void: sfx.play_event("ui_back"))
+	game_ui.mp_create_room_requested.connect(_on_mp_create_room)
+	game_ui.mp_join_room_requested.connect(_on_mp_join_room)
+	game_ui.mp_leave_room_requested.connect(_on_mp_leave_room)
 	env_ui.op_mode_selected.connect(_on_env_op_mode_selected)
 	env_ui.screen_selected.connect(_on_env_screen_selected)
 	env_ui.window_mode_selected.connect(_on_env_window_mode_selected)
@@ -1798,10 +1829,15 @@ func _sync_bridge_rc2() -> void:
 
 	if int(rc2.get("wind_seq", 0)) != int(_seen_seqs.get("wind_seq", 0)):
 		_seen_seqs["wind_seq"] = int(rc2.get("wind_seq", 0))
-		var wl := clampi(int(rc2.get("wind_level", 0)), 0, 3)
-		ops.wind_dir_deg = float(rc2.get("wind_dir_deg", 45.0))
-		ops.configure_wind(OpsSystems.WIND_PROFILES[wl])
-		_toast("VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
+		ops.set_wind_direction(float(rc2.get("wind_dir_deg", 45.0)))
+		if rc2.get("wind_speed_ms") != null:
+			var ws := float(rc2.get("wind_speed_ms", 0.0))
+			ops.set_wind_speed_custom(ws)
+			_toast("VENTO: %.1f m/s" % ws)
+		else:
+			var wl := clampi(int(rc2.get("wind_level", 0)), 0, 3)
+			ops.configure_wind(OpsSystems.WIND_PROFILES[wl])
+			_toast("VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
 
 	if int(rc2.get("gnss_seq", 0)) != int(_seen_seqs.get("gnss_seq", 0)):
 		_seen_seqs["gnss_seq"] = int(rc2.get("gnss_seq", 0))
@@ -2005,6 +2041,15 @@ func _apply_copilot_cmd(cmd: Dictionary) -> void:
 			ops.configure_wind(OpsSystems.WIND_PROFILES[wl])
 			sfx.play_event("copilot_radio")
 			_toast("CO-PILOT VENTO: %s (%.0f m/s)" % [OpsSystems.WIND_LABELS[ops.wind_level], OpsSystems.WIND_SPEEDS[ops.wind_level]])
+		"wind_speed":
+			var ws := float(cmd.get("value", 0.0))
+			ops.set_wind_speed_custom(ws)
+			sfx.play_event("copilot_radio")
+			_toast("CO-PILOT VENTO: %.1f m/s" % ws)
+		"clear_trail":
+			_flight_trail.clear()
+			sfx.play_event("copilot_radio")
+			_toast("CO-PILOT: RASTRO LIMPO")
 		"gnss":
 			ops.gnss_enabled = not ops.gnss_enabled
 			sfx.play_event("copilot_radio")
@@ -2026,6 +2071,109 @@ func _apply_copilot_cmd(cmd: Dictionary) -> void:
 		"reset_drone":
 			sfx.play_event("copilot_radio")
 			_reset_drone()
+
+func _on_mp_create_room(srv_url: String) -> void:
+	mp.create_room(srv_url, game.player_name, game.avatar_id, current_world_id)
+	sfx.play_event("ui_select")
+
+func _on_mp_join_room(srv_url: String, code: String) -> void:
+	mp.join_room(srv_url, code, game.player_name, game.avatar_id)
+	sfx.play_event("ui_select")
+
+func _on_mp_leave_room() -> void:
+	mp.leave_room()
+	_clear_remote_drones()
+	sfx.play_event("ui_back")
+	_toast("SAIU DA SALA MULTIPLAYER")
+
+func _on_mp_room_joined(room_code_str: String, _pid: String, wid: String, created_by_me: bool) -> void:
+	if not wid.is_empty() and wid != current_world_id and not armed and not airborne and not world_loader.custom_scene_locked:
+		_apply_world(wid)
+		game.set_world_choice(wid)
+	sfx.play_event("game_start")
+	var role_lbl := "CRIADA" if created_by_me else "CONECTADA"
+	_toast("SALA %s %s • CÓDIGO: %s" % [room_code_str, role_lbl, room_code_str])
+
+func _on_mp_room_left() -> void:
+	_clear_remote_drones()
+
+func _on_mp_room_error(msg: String) -> void:
+	sfx.play_event("warn_beep")
+	_toast("SALA: " + msg)
+
+func _clear_remote_drones() -> void:
+	for pid in _remote_drones.keys():
+		var entry: Dictionary = _remote_drones[pid]
+		var rnode: Node3D = entry.get("root")
+		if is_instance_valid(rnode):
+			if rnode.get_parent() == _remote_drones_root:
+				_remote_drones_root.remove_child(rnode)
+			rnode.queue_free()
+	_remote_drones.clear()
+
+func _on_mp_peers_updated(peers: Array) -> void:
+	var seen_ids: Dictionary = {}
+	for p_raw in peers:
+		if not (p_raw is Dictionary):
+			continue
+		var p: Dictionary = p_raw
+		var pid := str(p.get("player_id", ""))
+		if pid.is_empty():
+			continue
+		seen_ids[pid] = true
+		var p_pos := Vector3(float(p.get("pos_x", 0.0)), floor_y + float(p.get("alt_m", 0.0)), float(p.get("pos_z", 0.0)))
+		var p_rot := deg_to_rad(-float(p.get("heading_deg", 0.0)))
+		if not _remote_drones.has(pid):
+			var col := Color.from_string(str(p.get("color", "#22c55e")), Color("22c55e"))
+			var built := visuals.build_remote_drone(_remote_drones_root, col, str(p.get("player_name", pid)))
+			var rnode: Node3D = built["root"]
+			rnode.position = p_pos
+			rnode.rotation.y = p_rot
+			_remote_drones[pid] = {
+				"root": rnode,
+				"rotors": built["rotors"],
+				"target_pos": p_pos,
+				"target_rot": p_rot,
+				"armed": bool(p.get("armed", false)) or bool(p.get("airborne", false)),
+			}
+		else:
+			var entry: Dictionary = _remote_drones[pid]
+			entry["target_pos"] = p_pos
+			entry["target_rot"] = p_rot
+			entry["armed"] = bool(p.get("armed", false)) or bool(p.get("airborne", false))
+	var to_remove: Array[String] = []
+	for existing_id in _remote_drones.keys():
+		if not seen_ids.has(existing_id):
+			to_remove.append(str(existing_id))
+	for rem_id in to_remove:
+		var old_entry: Dictionary = _remote_drones[rem_id]
+		var old_node: Node3D = old_entry.get("root")
+		if is_instance_valid(old_node):
+			if old_node.get_parent() == _remote_drones_root:
+				_remote_drones_root.remove_child(old_node)
+			old_node.queue_free()
+		_remote_drones.erase(rem_id)
+
+func _update_remote_drones(dt: float) -> void:
+	for pid in _remote_drones.keys():
+		var entry: Dictionary = _remote_drones[pid]
+		var rnode: Node3D = entry.get("root")
+		if not is_instance_valid(rnode):
+			continue
+		rnode.position = rnode.position.lerp(entry.get("target_pos", Vector3.ZERO), minf(dt * 12.0, 1.0))
+		rnode.rotation.y = lerp_angle(rnode.rotation.y, float(entry.get("target_rot", 0.0)), minf(dt * 12.0, 1.0))
+		if bool(entry.get("armed", false)):
+			var r_list: Array = entry.get("rotors", [])
+			for i in range(r_list.size()):
+				var rot_node: Node3D = r_list[i]
+				if is_instance_valid(rot_node):
+					rot_node.rotate_y(dt * 57.0 * (1.0 if i % 2 == 0 else -1.0))
+
+func _build_remote_peers_hud() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for p in mp.peers:
+		out.append(p.duplicate(true))
+	return out
 
 func _sync_academy() -> void:
 	academy_online = academy.online
@@ -2596,6 +2744,7 @@ func _physics_process(dt: float) -> void:
 	body.rotation.z = lerpf(body.rotation.z, -tilt_x * 0.22, minf(dt * 5, 1))
 	body.rotation.x = lerpf(body.rotation.x, -tilt_y * 0.22, minf(dt * 5, 1))
 	visuals.animate_rotors(dt, (armed or airborne) and not modal_open)
+	_update_remote_drones(dt)
 	_update_camera(dt)
 
 	var views := ["EXTERNA", "FPV", "VLOS", "ORBITAL"]
@@ -2719,6 +2868,8 @@ func _physics_process(dt: float) -> void:
 		"game": g_snap,
 		"mission": m_snap,
 		"game_modal_open": modal_open,
+		"mp": mp.get_snapshot(),
+		"remote_peers": _build_remote_peers_hud(),
 	}
 	sfx.update_flight((armed or airborne) and not modal_open, airborne, velocity.length(), ops.wind_speed_ms, mode, velocity.y, camera.position.distance_to(drone.position))
 	sfx.update_alerts(dt, rth_active, ops.smart_rth_countdown > 0.0, ops.critical_autoland or ops.signal_pct <= 0.5)
@@ -2729,8 +2880,10 @@ func _physics_process(dt: float) -> void:
 	elif game.active and game.started and not game.finished and not game.unlimited_time and game.time_left_s <= 10.0:
 		countdown_urgent = true
 	sfx.update_bgm(dt, is_game_ctx, modal_open, airborne, armed, countdown_urgent)
-	academy.send_telemetry(dt, {
+	var tel_payload := {
 		"contract_version": 2,
+		"player_name": game.player_name,
+		"avatar_id": game.avatar_id,
 		"world_id": current_world_id,
 		"world_revision": world_loader.current_revision,
 		"experience_id": current_experience_id,
@@ -2777,7 +2930,9 @@ func _physics_process(dt: float) -> void:
 		"debrief": ops.debrief_text,
 		"game": g_snap,
 		"mission": m_snap,
-	})
+	}
+	academy.send_telemetry(dt, tel_payload)
+	mp.sync_telemetry(dt, tel_payload)
 	hud.update_display(snap)
 	touch_ui.update_state(snap)
 	game_ui.update_state(snap)

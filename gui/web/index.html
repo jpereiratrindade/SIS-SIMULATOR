@@ -243,14 +243,14 @@
         </div>
 
         <div class="rc2-group">
-          <span class="group-label">Vento &amp; Rajadas</span>
+          <span class="group-label">Vento &amp; Rajadas (direção varia automaticamente quando ativo)</span>
           <div class="btn-row">
-            <select id="select-wind-level" aria-label="Intensidade do vento">
-              <option value="0">Calmo (0 m/s)</option>
-              <option value="1">Brisa (4 m/s)</option>
-              <option value="2">Moderado (8 m/s)</option>
-              <option value="3">Forte (12 m/s)</option>
-            </select>
+            <label class="slider-field" aria-label="Velocidade do vento em m/s">
+              <span>Vento (m/s)</span>
+              <input type="range" id="range-wind-speed" min="0" max="25" step="0.5" value="0">
+              <input type="number" id="input-wind-speed" min="0" max="25" step="0.5" value="0">
+              <button type="button" class="mini-btn accent" id="btn-apply-wind-speed">Aplicar</button>
+            </label>
             <label class="inline-field">
               <span>Direção (°)</span>
               <input type="number" id="input-wind-dir" min="0" max="359" step="15" value="45">
@@ -272,7 +272,12 @@
               </select>
             </label>
             <button type="button" class="ctrl-btn warn" id="btn-inject-signal-loss">Perda Sinal O4</button>
-            <button type="button" class="ctrl-btn warn" id="btn-low-battery">Bateria 24%</button>
+            <label class="slider-field" aria-label="Definir bateria em porcentagem">
+              <span>Bateria (%)</span>
+              <input type="range" id="range-battery-pct" min="0" max="100" step="1" value="100">
+              <input type="number" id="input-battery-pct" min="0" max="100" step="1" value="100">
+              <button type="button" class="mini-btn warn" id="btn-apply-battery">Aplicar</button>
+            </label>
           </div>
         </div>
       </div>

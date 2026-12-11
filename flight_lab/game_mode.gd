@@ -497,13 +497,9 @@ func step(dt: float, drone_pos: Vector3, airborne: bool) -> Dictionary:
 	popups = kept_popups
 
 	for i in range(_pivots.size()):
-		if i == next_cp and not finished:
-			var s := 1.0 + 0.06 * sin(_anim_t * 5.0)
-			_pivots[i].scale = Vector3(s, s, s)
-			if i < _meshes.size():
-				_meshes[i].rotation.y += dt * 1.4
-		else:
-			_pivots[i].scale = Vector3.ONE
+		_pivots[i].scale = Vector3.ONE
+		if i < _meshes.size():
+			_meshes[i].rotation.y = 0.0
 
 	if _home_beacon != null:
 		var show_beacon := active and next_cp >= checkpoints.size() and not finished

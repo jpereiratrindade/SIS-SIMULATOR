@@ -105,8 +105,13 @@
     btnRecord: document.getElementById("btn-record"),
     recordLabel: document.getElementById("record-label"),
     opsScenarioTag: document.getElementById("ops-scenario-tag"),
-    selectWindLevel: document.getElementById("select-wind-level"),
+    rangeWindSpeed: document.getElementById("range-wind-speed"),
+    inputWindSpeed: document.getElementById("input-wind-speed"),
+    btnApplyWindSpeed: document.getElementById("btn-apply-wind-speed"),
     inputWindDir: document.getElementById("input-wind-dir"),
+    rangeBatteryPct: document.getElementById("range-battery-pct"),
+    inputBatteryPct: document.getElementById("input-battery-pct"),
+    btnApplyBattery: document.getElementById("btn-apply-battery"),
     btnToggleGnss: document.getElementById("btn-toggle-gnss"),
     btnToggleApas: document.getElementById("btn-toggle-apas"),
     selectFailsafeAction: document.getElementById("select-failsafe-action"),
@@ -336,9 +341,24 @@
     document.querySelectorAll("[data-scenario]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.scenario === (rc2.scenario || "LIVRE"));
     });
-    syncSelect(el.selectWindLevel, String(rc2.wind_level ?? 0));
+    const windLevelSpeeds = [0, 4, 8, 12];
+    const windSpeedVal = rc2.wind_speed_ms != null ? Number(rc2.wind_speed_ms) : (windLevelSpeeds[rc2.wind_level ?? 0] ?? 0);
+    if (el.rangeWindSpeed && document.activeElement !== el.rangeWindSpeed) {
+      el.rangeWindSpeed.value = String(windSpeedVal);
+    }
+    if (el.inputWindSpeed && document.activeElement !== el.inputWindSpeed) {
+      el.inputWindSpeed.value = String(windSpeedVal);
+    }
     if (el.inputWindDir && document.activeElement !== el.inputWindDir) {
       el.inputWindDir.value = String(rc2.wind_dir_deg ?? 45);
+    }
+    if (rc2.battery_override_pct != null) {
+      if (el.rangeBatteryPct && document.activeElement !== el.rangeBatteryPct) {
+        el.rangeBatteryPct.value = String(rc2.battery_override_pct);
+      }
+      if (el.inputBatteryPct && document.activeElement !== el.inputBatteryPct) {
+        el.inputBatteryPct.value = String(rc2.battery_override_pct);
+      }
     }
     if (el.btnToggleGnss) {
       const gnssOn = rc2.gnss_enabled !== false;
@@ -654,9 +674,19 @@
         postJson("/api/rc2/control", { scenario: btn.dataset.scenario }, el.rc2Feedback);
       });
     });
-    el.selectWindLevel?.addEventListener("change", () =>
-      postJson("/api/rc2/control", { wind_level: Number(el.selectWindLevel.value) || 0 }, el.rc2Feedback)
-    );
+    const sendWindSpeed = (rawVal) => {
+      const val = Math.max(0, Math.min(25, Number(rawVal) || 0));
+      if (el.rangeWindSpeed) el.rangeWindSpeed.value = String(val);
+      if (el.inputWindSpeed) el.inputWindSpeed.value = String(val);
+      postJson("/api/rc2/control", { wind_speed_ms: val }, el.rc2Feedback);
+    };
+    el.rangeWindSpeed?.addEventListener("input", () => {
+      if (el.inputWindSpeed) el.inputWindSpeed.value = el.rangeWindSpeed.value;
+    });
+    el.rangeWindSpeed?.addEventListener("change", () => sendWindSpeed(el.rangeWindSpeed.value));
+    el.inputWindSpeed?.addEventListener("change", () => sendWindSpeed(el.inputWindSpeed.value));
+    el.btnApplyWindSpeed?.addEventListener("click", () => sendWindSpeed(el.inputWindSpeed?.value));
+
     el.inputWindDir?.addEventListener("change", () =>
       postJson("/api/rc2/control", { wind_dir_deg: Number(el.inputWindDir.value) || 0 }, el.rc2Feedback)
     );
@@ -674,9 +704,18 @@
     document.getElementById("btn-inject-signal-loss")?.addEventListener("click", () =>
       postJson("/api/rc2/control", { action: "inject_signal_loss" }, el.rc2Feedback)
     );
-    document.getElementById("btn-low-battery")?.addEventListener("click", () =>
-      postJson("/api/rc2/control", { battery_override_pct: 24 }, el.rc2Feedback)
-    );
+    const sendBatteryPct = (rawVal) => {
+      const val = Math.max(0, Math.min(100, Number(rawVal) || 0));
+      if (el.rangeBatteryPct) el.rangeBatteryPct.value = String(val);
+      if (el.inputBatteryPct) el.inputBatteryPct.value = String(val);
+      postJson("/api/rc2/control", { battery_override_pct: val }, el.rc2Feedback);
+    };
+    el.rangeBatteryPct?.addEventListener("input", () => {
+      if (el.inputBatteryPct) el.inputBatteryPct.value = el.rangeBatteryPct.value;
+    });
+    el.rangeBatteryPct?.addEventListener("change", () => sendBatteryPct(el.rangeBatteryPct.value));
+    el.inputBatteryPct?.addEventListener("change", () => sendBatteryPct(el.inputBatteryPct.value));
+    el.btnApplyBattery?.addEventListener("click", () => sendBatteryPct(el.inputBatteryPct?.value));
 
     document.getElementById("btn-gimbal-toggle")?.addEventListener("click", () =>
       postJson("/api/rc2/control", { action: "gimbal_recenter_90" }, el.rc2Feedback)

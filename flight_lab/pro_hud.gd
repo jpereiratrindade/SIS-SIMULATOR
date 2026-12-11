@@ -217,7 +217,7 @@ func _draw_minimap(rect: Rect2) -> void:
 			if i == next_cp:
 				draw_arc(cp_clamped, 6.5, 0.0, TAU, 16, AMBER, 1.3, true)
 
-	# Flight breadcrumb trail
+	# Flight breadcrumb trail (local player)
 	var ftrail: Array = data.get("flight_trail", [])
 	if ftrail.size() >= 2:
 		var mapped_trail := PackedVector2Array()
@@ -228,6 +228,34 @@ func _draw_minimap(rect: Rect2) -> void:
 					mapped_trail.append(mp2)
 		if mapped_trail.size() >= 2:
 			draw_polyline(mapped_trail, Color(0.35, 0.85, 0.94, 0.72), 1.6, true)
+
+	# Remote multiplayer peers: separate colored flight trails and drone markers
+	for peer_item in data.get("remote_peers", []):
+		if not peer_item is Dictionary:
+			continue
+		var p_col := Color.from_string(str(peer_item.get("color", "#22c55e")), Color("22c55e"))
+		var p_trail: Array = peer_item.get("trail", [])
+		if p_trail.size() >= 2:
+			var pmapped := PackedVector2Array()
+			for pt_raw in p_trail:
+				if pt_raw is Array and pt_raw.size() >= 2:
+					var mp_peer: Vector2 = to_map.call(float(pt_raw[0]), float(pt_raw[1]))
+					if inner.has_point(mp_peer):
+						pmapped.append(mp_peer)
+			if pmapped.size() >= 2:
+				draw_polyline(pmapped, Color(p_col.r, p_col.g, p_col.b, 0.78), 1.6, true)
+		var pp: Vector2 = _clamp_to_rect(to_map.call(float(peer_item.get("pos_x", 0.0)), float(peer_item.get("pos_z", 0.0))), inner.grow(-6.0))
+		var p_hrad := deg_to_rad(float(peer_item.get("heading_deg", 0.0)))
+		var pfwd := Vector2(sin(p_hrad), -cos(p_hrad))
+		var prgt := Vector2(pfwd.y, -pfwd.x)
+		var pchev := PackedVector2Array([
+			pp + pfwd * 7.0,
+			pp - pfwd * 4.5 + prgt * 4.5,
+			pp - pfwd * 2.0,
+			pp - pfwd * 4.5 - prgt * 4.5,
+		])
+		draw_colored_polygon(pchev, p_col)
+		_text(pp + Vector2(8.0, 3.0), str(peer_item.get("player_name", "P2")).substr(0, 10), 9, p_col)
 
 	# Home Pad marker (clamped to minimap border if far away)
 	var hp: Vector2 = _clamp_to_rect(to_map.call(home_xz.x, home_xz.y), inner.grow(-8.0))
@@ -484,6 +512,9 @@ func _draw() -> void:
 		ctx_col = _academy_color(ac_mode)
 	else:
 		ctx_txt = "%s • %s" % [world_str, str(data.get("scenario", "LIVRE"))]
+	var mp_hud: Dictionary = data.get("mp", {})
+	if bool(mp_hud.get("in_room", false)):
+		ctx_txt += " • SALA %s (%dP)" % [str(mp_hud.get("room_code", "")), int(mp_hud.get("peer_count", 0)) + 1]
 	_text(Vector2(198, 34), "%s  •  CAM %s" % [ctx_txt, str(data.get("camera", ""))], 11, ctx_col, maxf(120.0, w - 815.0))
 
 	# Right status icons inside top strip

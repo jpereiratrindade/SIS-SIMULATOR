@@ -716,6 +716,91 @@ code {
   color: #cbd5e1;
 }
 
+.room-code-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.room-code-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+  font-size: 0.85rem;
+}
+
+.room-code-badge strong {
+  font-family: var(--mono);
+  font-size: 1.05rem;
+  letter-spacing: 0.1em;
+  color: #fbbf24;
+}
+
+.player-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.player-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: #f8fafc;
+}
+
+.player-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.slider-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.slider-control {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 10px;
+}
+
+.slider-control input[type="range"] {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+
+.slider-control input[type="number"] {
+  width: 72px;
+}
+
 @media print {
   body { background: #fff; color: #111; }
   .sidebar, .notice-bar, .topbar-actions { display: none; }
@@ -781,9 +866,54 @@ COPILOT_JS = """(function () {
   if (!canvas) return;
   var ctx = canvas.getContext("2d");
   var rangeMeters = 100;
+  var roomCode = (canvas.getAttribute("data-room-code") || "").trim().toUpperCase();
+  var selectedPlayerId = "ALL";
   var audioOn = false;
   var audioCtx = null;
   var lastState = { collisions: -1, photos: -1, nextCp: -1, warnAt: 0 };
+
+  function syncTargetInputs(players) {
+    var targetVal = selectedPlayerId || "ALL";
+    var label = "TODOS";
+    if (targetVal !== "ALL" && Array.isArray(players)) {
+      var found = players.find(function (p) { return p.player_id === targetVal; });
+      if (found) {
+        label = found.player_name + (found.online ? "" : " (offline)");
+      } else {
+        targetVal = "ALL";
+        selectedPlayerId = "ALL";
+      }
+    }
+    document.querySelectorAll(".target-player-input").forEach(function (inp) {
+      inp.value = targetVal;
+    });
+    var pill = document.getElementById("copilot-target-pill");
+    if (pill) pill.textContent = "Controlando: " + label;
+  }
+
+  function bindRangePair(rangeId, numId) {
+    var rEl = document.getElementById(rangeId);
+    var nEl = document.getElementById(numId);
+    if (!rEl || !nEl) return;
+    rEl.addEventListener("input", function () { nEl.value = rEl.value; });
+    nEl.addEventListener("input", function () { rEl.value = nEl.value; });
+  }
+  bindRangePair("cp-wind-range", "cp-wind-num");
+  bindRangePair("cp-bat-range", "cp-bat-num");
+
+  var copyBtn = document.getElementById("btn-copy-room-code");
+  if (copyBtn) {
+    copyBtn.addEventListener("click", function () {
+      var codeEl = document.getElementById("active-room-code");
+      var codeTxt = codeEl ? codeEl.textContent.trim() : roomCode;
+      if (navigator.clipboard && codeTxt) {
+        navigator.clipboard.writeText(codeTxt).then(function () {
+          copyBtn.textContent = "Copiado!";
+          setTimeout(function () { copyBtn.textContent = "Copiar código"; }, 1800);
+        }).catch(function () {});
+      }
+    });
+  }
 
   function ensureAudio() {
     if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
@@ -968,52 +1098,140 @@ COPILOT_JS = """(function () {
       ctx.beginPath(); ctx.arc(dh[0], dh[1], 6, 0, Math.PI * 2); ctx.stroke();
     }
 
-    // Flight trail
-    var trail = snap.trail || [];
-    if (trail.length > 1) {
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      for (var i = 0; i < trail.length; i++) {
-        var pt = toPx(trail[i][0], trail[i][1], cx, cy, scale);
-        if (i === 0) ctx.moveTo(pt[0], pt[1]);
-        else ctx.lineTo(pt[0], pt[1]);
+    // Flight trails & drones (separate trail & color per player)
+    var players = Array.isArray(snap.players) && snap.players.length ? snap.players : null;
+    if (players) {
+      var legendItems = [];
+      players.forEach(function (pl) {
+        var col = pl.color || "#38bdf8";
+        var isSel = selectedPlayerId === pl.player_id;
+        var pTrail = pl.trail || [];
+        if (pTrail.length > 1) {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = isSel ? 3.2 : 2.0;
+          ctx.beginPath();
+          for (var i = 0; i < pTrail.length; i++) {
+            var pt = toPx(pTrail[i][0], pTrail[i][1], cx, cy, scale);
+            if (i === 0) ctx.moveTo(pt[0], pt[1]);
+            else ctx.lineTo(pt[0], pt[1]);
+          }
+          ctx.stroke();
+        }
+        var pLat = pl.latest || {};
+        if (typeof pLat.pos_x === "number") {
+          var dp = toPx(pLat.pos_x, pLat.pos_z || 0, cx, cy, scale);
+          var rad = ((pLat.heading_deg || 0) * Math.PI) / 180.0;
+          ctx.save();
+          ctx.translate(dp[0], dp[1]);
+          ctx.rotate(rad);
+          ctx.fillStyle = col;
+          ctx.strokeStyle = isSel ? "#ffffff" : "#0a121a";
+          ctx.lineWidth = isSel ? 2 : 1.2;
+          ctx.beginPath();
+          ctx.moveTo(0, -11);
+          ctx.lineTo(8, 8);
+          ctx.lineTo(0, 4);
+          ctx.lineTo(-8, 8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+          ctx.fillStyle = col;
+          ctx.font = "bold 11px monospace";
+          ctx.fillText(pl.player_name || pl.player_id, dp[0] + 10, dp[1] - 6);
+        }
+        legendItems.push((pl.player_name || pl.player_id) + " (" + pTrail.length + ")");
+      });
+      ctx.fillStyle = "#8ea0b5";
+      ctx.font = "11px monospace";
+      var prefix = roomCode ? ("Sala " + roomCode + " · ") : "";
+      ctx.fillText(prefix + "N (-Z) ↑ · Escala: " + rangeMeters + "m · " + legendItems.join(" | "), 12, 20);
+    } else {
+      var trail = snap.trail || [];
+      if (trail.length > 1) {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (var i = 0; i < trail.length; i++) {
+          var pt = toPx(trail[i][0], trail[i][1], cx, cy, scale);
+          if (i === 0) ctx.moveTo(pt[0], pt[1]);
+          else ctx.lineTo(pt[0], pt[1]);
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
+      if (typeof latest.pos_x === "number") {
+        var dp = toPx(latest.pos_x, latest.pos_z || 0, cx, cy, scale);
+        var rad = ((latest.heading_deg || 0) * Math.PI) / 180.0;
+        ctx.save();
+        ctx.translate(dp[0], dp[1]);
+        ctx.rotate(rad);
+        ctx.fillStyle = latest.armed ? "#22c55e" : "#38bdf8";
+        ctx.beginPath();
+        ctx.moveTo(0, -11);
+        ctx.lineTo(8, 8);
+        ctx.lineTo(0, 4);
+        ctx.lineTo(-8, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = "#8ea0b5";
+      ctx.font = "11px monospace";
+      ctx.fillText("N (-Z) ↑   Escala: " + rangeMeters + "m   Pontos no rastro: " + trail.length, 12, 20);
     }
+  }
 
-    // Drone marker
-    if (typeof latest.pos_x === "number") {
-      var dp = toPx(latest.pos_x, latest.pos_z || 0, cx, cy, scale);
-      var rad = ((latest.heading_deg || 0) * Math.PI) / 180.0;
-      ctx.save();
-      ctx.translate(dp[0], dp[1]);
-      ctx.rotate(rad);
-      ctx.fillStyle = latest.armed ? "#22c55e" : "#38bdf8";
-      ctx.beginPath();
-      ctx.moveTo(0, -11);
-      ctx.lineTo(8, 8);
-      ctx.lineTo(0, 4);
-      ctx.lineTo(-8, 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
+  function renderPlayerBar(players) {
+    var bar = document.getElementById("copilot-player-bar");
+    if (!bar) return;
+    while (bar.firstChild) bar.removeChild(bar.firstChild);
+    var allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = "player-pill" + (selectedPlayerId === "ALL" ? " active" : "");
+    allBtn.textContent = "TODOS (" + players.length + ")";
+    allBtn.addEventListener("click", function () {
+      selectedPlayerId = "ALL";
+      syncTargetInputs(players);
+      poll();
+    });
+    bar.appendChild(allBtn);
 
-    // Scale legend
-    ctx.fillStyle = "#8ea0b5";
-    ctx.font = "11px monospace";
-    ctx.fillText("N (-Z) ↑   Escala: " + rangeMeters + "m   Pontos no rastro: " + trail.length, 12, 20);
+    players.forEach(function (pl) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "player-pill" + (selectedPlayerId === pl.player_id ? " active" : "");
+      var dot = document.createElement("span");
+      dot.className = "player-dot";
+      dot.style.background = pl.color || "#38bdf8";
+      btn.appendChild(dot);
+      var lbl = document.createTextNode(" " + (pl.player_name || pl.player_id) + (pl.online ? "" : " (off)"));
+      btn.appendChild(lbl);
+      btn.addEventListener("click", function () {
+        selectedPlayerId = pl.player_id;
+        syncTargetInputs(players);
+        poll();
+      });
+      bar.appendChild(btn);
+    });
   }
 
   function updateDom(snap) {
     var statusEl = document.getElementById("copilot-status");
-    var latest = snap.latest || {};
-    var online = !!snap.online;
+    var players = Array.isArray(snap.players) ? snap.players : [];
+    renderPlayerBar(players);
+    syncTargetInputs(players);
+
+    var activePlayer = null;
+    if (selectedPlayerId !== "ALL") {
+      activePlayer = players.find(function (p) { return p.player_id === selectedPlayerId; }) || null;
+    }
+    var latest = activePlayer ? (activePlayer.latest || {}) : (snap.latest || {});
+    var online = activePlayer ? !!activePlayer.online : !!snap.online;
+    var ageVal = activePlayer ? activePlayer.age_ms : snap.age_ms;
     if (statusEl) {
       statusEl.textContent = online
-        ? "FLIGHT LAB CONECTADO (" + (snap.age_ms || 0) + " ms)"
-        : "AGUARDANDO FLIGHT LAB (abra sis-simulator)";
+        ? (roomCode ? ("SALA " + roomCode + " · CONECTADO (" + (ageVal || 0) + " ms)") : ("FLIGHT LAB CONECTADO (" + (ageVal || 0) + " ms)"))
+        : (roomCode ? ("SALA " + roomCode + " · AGUARDANDO PILOTOS") : "AGUARDANDO FLIGHT LAB (abra sis-simulator)");
       statusEl.className = online ? "pill ok" : "pill warn";
     }
 
@@ -1088,7 +1306,8 @@ COPILOT_JS = """(function () {
   }
 
   function poll() {
-    fetch("/api/telemetry", { cache: "no-store" })
+    var url = roomCode ? ("/api/telemetry?room=" + encodeURIComponent(roomCode)) : "/api/telemetry";
+    fetch(url, { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (snap) {
         drawMap(snap);

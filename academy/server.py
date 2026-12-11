@@ -9,16 +9,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import assets, store, telemetry, views, worlds
+from . import assets, rooms, store, telemetry, views, worlds
 
 MONITOR = "http://127.0.0.1:8795/"
 _ALLOWED_NEXT = {"/", "/admin", "/courses", "/cohorts", "/student", "/worlds", "/missions", "/game", "/copilot", "/assessments", "/reports"}
 _STUDENT_NEXT_RE = re.compile(r"^/student\?id=[1-9][0-9]*$")
+_COPILOT_ROOM_RE = re.compile(r"^/copilot\?room=[A-Z0-9]{4,10}$")
 
 
 def _safe_redirect(action, fields):
     raw_next = str(fields.get("next") or "").strip()
-    if raw_next in _ALLOWED_NEXT or _STUDENT_NEXT_RE.match(raw_next):
+    if raw_next in _ALLOWED_NEXT or _STUDENT_NEXT_RE.match(raw_next) or _COPILOT_ROOM_RE.match(raw_next):
         return raw_next
     if action in ("complete", "uncomplete") and "student" in fields:
         return f'/student?id={int(fields["student"])}'
@@ -79,9 +80,28 @@ class Handler(BaseHTTPRequestHandler):
             fstate = store.get_flight_state(self.server.db_path)
             fstate["copilot"] = self.server.telemetry.latest_copilot()
             return self.send(200, json.dumps(fstate), "application/json")
+        if path == "/api/rooms":
+            return self.send(200, json.dumps({"status": "ok", "rooms": self.server.rooms.list_rooms()}), "application/json")
+        if path.startswith("/api/rooms/"):
+            rc = path[len("/api/rooms/"):].strip("/").upper()
+            fstate = store.get_flight_state(self.server.db_path)
+            rsnap = self.server.rooms.room_snapshot(rc, fstate)
+            if rsnap is None:
+                return self.send(404, '{"status":"error","error":"room not found"}', "application/json")
+            rsnap["rooms"] = self.server.rooms.list_rooms()
+            return self.send(200, json.dumps(rsnap), "application/json")
         if path == "/api/telemetry":
             fstate = store.get_flight_state(self.server.db_path)
-            return self.send(200, json.dumps(self.server.telemetry.snapshot(fstate)), "application/json")
+            room_q = (parse_qs(url.query).get("room", [""])[0] or "").strip().upper()
+            if room_q:
+                rsnap = self.server.rooms.room_snapshot(room_q, fstate)
+                if rsnap is None:
+                    return self.send(404, '{"status":"error","error":"room not found"}', "application/json")
+                rsnap["rooms"] = self.server.rooms.list_rooms()
+                return self.send(200, json.dumps(rsnap), "application/json")
+            snap = self.server.telemetry.snapshot(fstate)
+            snap["rooms"] = self.server.rooms.list_rooms()
+            return self.send(200, json.dumps(snap), "application/json")
         if path == "/api/worlds":
             return self.send(200, json.dumps(worlds.load_catalog()), "application/json")
         if path == "/api/sessions":
@@ -251,7 +271,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, html_out)
 
         if path == "/copilot":
-            body = views.render_copilot(data, self.server.token, MONITOR)
+            room_q = (parse_qs(url.query).get("room", [""])[0] or "").strip().upper()
+            rooms_list = self.server.rooms.list_rooms()
+            body = views.render_copilot(data, self.server.token, MONITOR, active_room=room_q, rooms_list=rooms_list)
             html_out = views.render_layout(
                 "copilot",
                 "Co-Pilot · Telemetria ao vivo",
@@ -305,13 +327,58 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/telemetry":
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 8192 or self.headers.get_content_type() != "application/json":
+                if not 0 < size <= 16384 or self.headers.get_content_type() != "application/json":
                     raise ValueError("Telemetria inválida.")
                 payload = json.loads(self.rfile.read(size).decode("utf-8"))
-                self.server.telemetry.ingest(payload)
+                room_code = str(payload.get("room_code") or "").strip().upper()
+                if room_code:
+                    res = self.server.rooms.ingest_telemetry(room_code, payload.get("player_id", ""), payload)
+                    return self.send(200, json.dumps(res), "application/json")
+                cp_cmd = self.server.telemetry.ingest(payload)
+                return self.send(200, json.dumps({"status": "ok", "copilot": cp_cmd}), "application/json")
+            except KeyError as exc:
+                return self.send(404, json.dumps({"status": "error", "error": str(exc)}), "application/json")
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
                 return self.send(400, '{"status":"error"}', "application/json")
-            return self.send(200, '{"status":"ok"}', "application/json")
+        if self.path in ("/api/rooms/create", "/api/rooms/join", "/api/rooms/leave", "/api/rooms/telemetry"):
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 16384 or self.headers.get_content_type() != "application/json":
+                    raise ValueError("Requisição JSON inválida.")
+                payload = json.loads(self.rfile.read(size).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Payload JSON deve ser um objeto.")
+                if self.path == "/api/rooms/create":
+                    res = self.server.rooms.create_room(
+                        host_name=payload.get("player_name", payload.get("host_name", "")),
+                        avatar_id=payload.get("avatar_id", "falcon"),
+                        world_id=payload.get("world_id", "LEGACY"),
+                        room_name=payload.get("room_name", ""),
+                        player_id=payload.get("player_id", ""),
+                    )
+                elif self.path == "/api/rooms/join":
+                    res = self.server.rooms.join_room(
+                        room_code=payload.get("room_code", ""),
+                        player_name=payload.get("player_name", "PILOTO"),
+                        avatar_id=payload.get("avatar_id", "falcon"),
+                        player_id=payload.get("player_id", ""),
+                    )
+                elif self.path == "/api/rooms/leave":
+                    res = self.server.rooms.leave_room(
+                        room_code=payload.get("room_code", ""),
+                        player_id=payload.get("player_id", ""),
+                    )
+                else:
+                    res = self.server.rooms.ingest_telemetry(
+                        room_code=payload.get("room_code", ""),
+                        player_id=payload.get("player_id", ""),
+                        payload=payload,
+                    )
+                return self.send(200, json.dumps(res), "application/json")
+            except KeyError as exc:
+                return self.send(404, json.dumps({"status": "error", "error": str(exc)}), "application/json")
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return self.send(400, json.dumps({"status": "error", "error": str(exc)}), "application/json")
         if self.path in ("/api/flight-ack", "/api/flight-result"):
             svc_hdr = self.headers.get("X-SIS-Service-Token") or ""
             if not secrets.compare_digest(svc_hdr, self.server.service_token):
@@ -345,12 +412,31 @@ class Handler(BaseHTTPRequestHandler):
             if not secrets.compare_digest(fields.get("csrf", ""), self.server.token):
                 return self.send(403, "Token inválido.", "text/plain; charset=utf-8")
             action = fields["action"]
-            if action == "copilot_cmd":
-                self.server.telemetry.issue_copilot(
-                    fields.get("kind", ""),
-                    fields.get("value", ""),
-                    fields.get("message", ""),
+            if action == "create_room":
+                created = self.server.rooms.create_room(
+                    host_name=fields.get("host_name", "Web Host"),
+                    world_id=fields.get("world_id", "LEGACY"),
+                    room_name=fields.get("room_name", ""),
                 )
+                fields["next"] = f'/copilot?room={created["room_code"]}'
+            elif action == "copilot_cmd":
+                r_code = fields.get("room_code", "").strip().upper()
+                t_pid = fields.get("target_player_id", "").strip()
+                if r_code:
+                    self.server.rooms.issue_command(
+                        r_code,
+                        t_pid,
+                        fields.get("kind", ""),
+                        fields.get("value", ""),
+                        fields.get("message", ""),
+                    )
+                else:
+                    self.server.telemetry.issue_copilot(
+                        fields.get("kind", ""),
+                        fields.get("value", ""),
+                        fields.get("message", ""),
+                        target_player_id=t_pid,
+                    )
             else:
                 store.apply(self.server.db_path, action, fields)
         except (ValueError, KeyError, OverflowError, sqlite3.IntegrityError):
@@ -398,6 +484,7 @@ def make_server(db_path, port=8796, initial_mode=None, host="127.0.0.1"):
     httpd.token = secrets.token_urlsafe(32)
     httpd.service_token = _load_or_create_service_token(db_path)
     httpd.telemetry = telemetry.TelemetryHub()
+    httpd.rooms = rooms.RoomManager()
     return httpd
 
 

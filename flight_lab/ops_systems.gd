@@ -23,6 +23,7 @@ var current_wind: Vector3 = Vector3.ZERO
 var high_wind_warning: bool = false
 var wind_profile: String = "CALMO"
 var wind_random_enabled: bool = false
+var custom_wind_speed_ms: float = -1.0
 var gust_mode: int = 1
 var gust_active: bool = false
 var gust_strength_ms: float = 0.0
@@ -134,11 +135,40 @@ func step_battery(dt: float, armed: bool, airborne: bool, velocity: Vector3, mod
 			smart_rth_countdown = -1.0
 	return ""
 
+func set_wind_speed_custom(speed_ms: float) -> void:
+	custom_wind_speed_ms = snappedf(clampf(speed_ms, 0.0, 25.0), 0.1)
+	wind_random_enabled = false
+	_base_speed_curr = custom_wind_speed_ms
+	_speed_target_ms = custom_wind_speed_ms
+	if custom_wind_speed_ms <= 0.05:
+		wind_level = 0
+		wind_profile = "CALMO"
+		gust_active = false
+		gust_strength_ms = 0.0
+		_gust_dur = 0.0
+		_gust_t = 0.0
+	else:
+		if custom_wind_speed_ms <= 5.5:
+			wind_level = 1
+		elif custom_wind_speed_ms <= 10.0:
+			wind_level = 2
+		else:
+			wind_level = 3
+		wind_profile = "CUSTOM"
+		_dir_target_deg = fposmod(wind_dir_deg + _rng.randf_range(-90.0, 90.0), 360.0)
+		_dir_change_timer = _rng.randf_range(2.5, 6.0)
+
+func set_wind_direction(dir_deg: float) -> void:
+	wind_dir_deg = fposmod(dir_deg, 360.0)
+	_dir_target_deg = wind_dir_deg
+	_dir_change_timer = 4.0
+
 func configure_wind(profile: String, new_gust_mode: int = -1) -> void:
 	var p := profile.strip_edges().to_upper()
 	if not (p in WIND_PROFILES):
 		p = "CALMO"
 	wind_profile = p
+	custom_wind_speed_ms = -1.0
 	match p:
 		"CALMO":
 			wind_random_enabled = false
@@ -167,9 +197,10 @@ func configure_wind(profile: String, new_gust_mode: int = -1) -> void:
 			_speed_target_ms = _rng.randf_range(2.0, 12.0)
 			_speed_change_timer = _rng.randf_range(4.0, 8.5)
 			wind_dir_deg = _rng.randf_range(0.0, 359.0)
-			_dir_target_deg = fposmod(wind_dir_deg + _rng.randf_range(-90.0, 90.0), 360.0)
-			_dir_change_timer = _rng.randf_range(3.5, 7.5)
-	if not wind_random_enabled:
+	if _base_speed_curr > 0.05:
+		_dir_target_deg = fposmod(wind_dir_deg + _rng.randf_range(-90.0, 90.0), 360.0)
+		_dir_change_timer = _rng.randf_range(2.5, 6.0)
+	else:
 		_dir_target_deg = wind_dir_deg
 	if new_gust_mode >= 0:
 		gust_mode = clampi(new_gust_mode, 0, GUST_LABELS.size() - 1)
@@ -181,6 +212,8 @@ func configure_wind(profile: String, new_gust_mode: int = -1) -> void:
 		_gust_cooldown = _rng.randf_range(2.5, 6.0)
 
 func get_wind_profile_label() -> String:
+	if custom_wind_speed_ms >= 0.0:
+		return "CALMO" if custom_wind_speed_ms <= 0.05 else "%.1f m/s" % custom_wind_speed_ms
 	if wind_random_enabled or wind_profile == "ALEATORIO":
 		return "ALEATÓRIO"
 	return WIND_LABELS[clampi(wind_level, 0, WIND_LABELS.size() - 1)]
@@ -193,15 +226,8 @@ func step_wind(dt: float, drone_pos: Vector3 = Vector3.ZERO) -> void:
 			_speed_target_ms = _rng.randf_range(1.5, 12.5)
 			_speed_change_timer = _rng.randf_range(4.5, 10.5)
 		_base_speed_curr = lerpf(_base_speed_curr, _speed_target_ms, clampf(dt * 0.45, 0.0, 1.0))
-
-		_dir_change_timer -= dt
-		if _dir_change_timer <= 0.0:
-			_dir_target_deg = fposmod(wind_dir_deg + _rng.randf_range(-110.0, 110.0), 360.0)
-			_dir_change_timer = _rng.randf_range(4.0, 9.0)
-		var d_diff := fposmod(_dir_target_deg - wind_dir_deg + 540.0, 360.0) - 180.0
-		wind_dir_deg = fposmod(wind_dir_deg + d_diff * clampf(dt * 0.55, 0.0, 1.0), 360.0)
 	else:
-		var fixed_base: float = float(WIND_SPEEDS[clampi(wind_level, 0, WIND_SPEEDS.size() - 1)])
+		var fixed_base: float = custom_wind_speed_ms if custom_wind_speed_ms >= 0.0 else float(WIND_SPEEDS[clampi(wind_level, 0, WIND_SPEEDS.size() - 1)])
 		_base_speed_curr = fixed_base
 
 	if _base_speed_curr <= 0.05 and gust_mode != 3:
@@ -211,6 +237,13 @@ func step_wind(dt: float, drone_pos: Vector3 = Vector3.ZERO) -> void:
 		gust_strength_ms = 0.0
 		high_wind_warning = false
 		return
+
+	_dir_change_timer -= dt
+	if _dir_change_timer <= 0.0:
+		_dir_target_deg = fposmod(wind_dir_deg + _rng.randf_range(-115.0, 115.0), 360.0)
+		_dir_change_timer = _rng.randf_range(3.5, 8.5)
+	var d_diff := fposmod(_dir_target_deg - wind_dir_deg + 540.0, 360.0) - 180.0
+	wind_dir_deg = fposmod(wind_dir_deg + d_diff * clampf(dt * 0.55, 0.0, 1.0), 360.0)
 
 	# Stochastic burst gusts
 	gust_strength_ms = 0.0
